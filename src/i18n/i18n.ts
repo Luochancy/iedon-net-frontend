@@ -58,7 +58,7 @@ export const initLocale = (): SupportedLocale => {
     const stored = localStorage.getItem('locale')
 
     // zh_TW legacy migration
-    if (stored === 'zh_TW' || stored === 'zh_TW') {
+    if (stored === 'zh_TW') {
         localStorage.setItem('locale', 'zh_HK')
         return 'zh_HK'
     }

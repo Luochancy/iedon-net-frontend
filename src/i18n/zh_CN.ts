@@ -60,8 +60,8 @@ export default {
     about: {
       title: '关于',
       subtitle: '了解本网络及相关服务。',
-      comingSoon: 'Coming soon',
-      underConstruction: 'This page is under construction.',
+      comingSoon: '即将推出',
+      underConstruction: '此页面正在建设中。',
     },
     lg: {
       title: 'Looking Glass',
@@ -135,7 +135,7 @@ export default {
       step3: '挑战',
       step4: '欢迎',
       step1Introduction: '请确保您的对象已由 DN42 社区合并，并可从 WHOIS 数据库查询。',
-      signInToPeerHub: 'Sign in to PeerHub',
+      signInToPeerHub: '登录 PeerHub',
       authenticateWithDn42: '使用 DN42 AS 验证身份',
       asnLogin: 'ASN 登录',
       weFoundMethods: '我们为您的 AS 找到了以下认证方式。',
