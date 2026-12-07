@@ -18,7 +18,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useTheme } from 'vuetify'
 import { setLocale, SupportedLocales, getLocaleName, getLocaleCodeAlias, SupportedLocale } from '../i18n/i18n'
-import { loggedIn, themeName, showSnackbar, siteConfig, applyTheme, isAdmin, manageSelectedTab } from '../common/helper'
+import { currentAsn, loggedIn, themeName, showSnackbar, siteConfig, applyTheme, isAdmin, manageSelectedTab } from '../common/helper'
 import config from "../config"
 import { logos, logoAlt } from '../branding'
 
@@ -51,6 +51,7 @@ const signOut = () => {
     localStorage.removeItem('asn')
     localStorage.removeItem('person')
     localStorage.removeItem('email')
+    currentAsn.value = ''
     loggedIn.value = false
     window.location.href = '/'
     window.scrollTo(0, 0)
@@ -93,7 +94,10 @@ asn.value = localStorage.getItem('asn') || ''
 person.value = localStorage.getItem('person') || ''
 const initEmail = localStorage.getItem('email') || ''
 gravatarUrl.value = initEmail.length !== 0 ? getGravatar(initEmail) : ''
-if (asn.value && person.value && localStorage.getItem('token')) loggedIn.value = true
+if (asn.value && localStorage.getItem('token')) {
+    currentAsn.value = asn.value
+    loggedIn.value = true
+}
 
 const logoSrc = computed(() => themeName.value === 'dark' ? logos.dark : logos.light)
 const siteName = computed(() => siteConfig.value.netName || 'iEdon')
@@ -145,7 +149,10 @@ const navItems = [
     { key: 'blog', icon: 'mdi-file-document-outline', activeIcon: 'mdi-file-document', action: openBlog },
 ]
 
-const isOnManagePage = computed(() => router.currentRoute.value.path.startsWith('/manage'))
+const isOnManagePage = computed(() =>
+    router.currentRoute.value.path.startsWith('/manage') ||
+    router.currentRoute.value.path.startsWith('/admin')
+)
 
 const manageNavItems = computed(() => {
     if (!isAdmin.value) {
@@ -171,7 +178,7 @@ const selectManageTab = (key: string) => {
         return
     }
     manageSelectedTab.value = key
-    if (!isOnManagePage.value || router.currentRoute.value.path.startsWith('/admin')) {
+    if (router.currentRoute.value.path !== '/manage') {
         router.replace({ path: '/manage' })
     }
     drawer.value = false

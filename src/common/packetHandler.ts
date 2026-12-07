@@ -13,7 +13,7 @@ See the LICENSE file in the project root for details.
 *******************************************************************
 */
 import config from '../config';
-import { loggedIn, showSnackbar } from './helper';
+import { currentAsn, loggedIn, showSnackbar } from './helper';
 
 // Constants
 const ERROR_MESSAGE_DURATION = 8;
@@ -88,6 +88,7 @@ export type BGPMetric = {
   name: string;
   state: string;
   info: string;
+  since?: string;
   type: 'mpbgp' | 'ipv4' | 'ipv6' | ''; // 'mpbgp' for multiprotocol BGP, 'ipv4' for IPv4, 'ipv6' for IPv6, '' if not applicable
   routes: BGPRoutesMetric;
 };
@@ -160,8 +161,15 @@ export type CurrentSessionMetadata = {
   endpoint: string | null; // Can be null if not used
   credential: string | null; // Can be null if not used
   data: {
-    info: string;
+    info?: string;
     passthrough: string;
+    directLocalIps?: {
+      ipv4: string;
+      ipv6: string;
+      ipv6LinkLocal: string;
+      defaultMTU: number;
+      defaultInterface: string;
+    };
   } | '';
   mtu: number;
   policy: RoutingPolicy;
@@ -224,8 +232,17 @@ export const makeRequest = async (
 
     // Handle non-200 status codes with specific messages
     if (resp.status !== 200) {
-      handleHttpError(resp.status, t, suppressErrorMessage, path);
-      return { success: false, status: resp.status };
+      let serverMessage = '';
+      try {
+        const errBody = await resp.json();
+        if (errBody && typeof errBody.message === 'string') {
+          serverMessage = errBody.message;
+        }
+      } catch {
+        // Ignore non-JSON error responses
+      }
+      handleHttpError(resp.status, t, suppressErrorMessage, path, serverMessage);
+      return { success: false, status: resp.status, response: serverMessage || undefined };
     }
 
     const respData: ResponsePacket = await resp.json();
@@ -255,7 +272,13 @@ const isPublicRequest = (path: string) =>
   path.startsWith('/auth/') ||
   path.startsWith('/list');
 
-const handleHttpError = (statusCode: number, t: (i18n: string) => string, suppressErrorMessage?: boolean, path = '') => {
+const handleHttpError = (
+  statusCode: number,
+  t: (i18n: string) => string,
+  suppressErrorMessage?: boolean,
+  path = '',
+  serverMessage = ''
+) => {
   // Handle specific actions for unauthorized access (401)
   if (statusCode === 401 && !isPublicRequest(path)) clearLocalStorageAndLogout();
 
@@ -263,8 +286,11 @@ const handleHttpError = (statusCode: number, t: (i18n: string) => string, suppre
 
   const errorMessages: Record<number, string> = {
     400: t('packetHandler.errMsg400_BAD_REQUEST'),
+    401: t('packetHandler.err_UNAUTHORIZED'),
+    403: serverMessage || t('packetHandler.errMsg400_BAD_REQUEST'),
     404: t('packetHandler.errMsg404'),
     405: t('packetHandler.errMsg405_METHOD_NOT_ALLOWED'),
+    429: serverMessage || 'Rate limit exceeded. Please try again later.',
     500: t('packetHandler.errMsg500_SERVER_ERROR'),
     502: t('packetHandler.errMsg502_503'),
     503: t('packetHandler.errMsg502_503'),
@@ -275,27 +301,29 @@ const handleHttpError = (statusCode: number, t: (i18n: string) => string, suppre
 };
 
 const handleApiError = (code: ResponseCode, t: (i18n: string) => string, suppressErrorMessage?: boolean) => {
-
+  if (code === ResponseCode.UNAUTHORIZED) clearLocalStorageAndLogout();
   if (suppressErrorMessage) return;
 
   const errorMessages: Record<ResponseCode, string> = {
     [ResponseCode.ROUTER_NOT_AVAILABLE]: t('packetHandler.err_ROUTER_NOT_AVAILABLE'),
     [ResponseCode.ROUTER_OPERATION_FAILED]: t('packetHandler.err_ROUTER_OPERATION_FAILED'),
     [ResponseCode.OK]: '',
-    [ResponseCode.SERVER_ERROR]: '',
-    [ResponseCode.SERVICE_UNAVAILABLE]: '',
-    [ResponseCode.UNAUTHORIZED]: '',
-    [ResponseCode.BAD_REQUEST]: '',
-    [ResponseCode.NOT_FOUND]: ''
+    [ResponseCode.SERVER_ERROR]: t('packetHandler.errMsg500_SERVER_ERROR'),
+    [ResponseCode.SERVICE_UNAVAILABLE]: t('packetHandler.errMsg502_503'),
+    [ResponseCode.UNAUTHORIZED]: t('packetHandler.err_UNAUTHORIZED'),
+    [ResponseCode.BAD_REQUEST]: t('packetHandler.errMsg400_BAD_REQUEST'),
+    [ResponseCode.NOT_FOUND]: t('packetHandler.errMsg404')
   };
 
   const messageContent = errorMessages[code] || '';
-
-  showSnackbar(messageContent, 'error', ERROR_MESSAGE_DURATION * 1000);
+  if (messageContent) {
+    showSnackbar(messageContent, 'error', ERROR_MESSAGE_DURATION * 1000);
+  }
 };
 
 const clearLocalStorageAndLogout = () => {
   ['token', 'person', 'asn', 'email'].forEach(item => localStorage.removeItem(item));
+  currentAsn.value = '';
   loggedIn.value = false;
 };
 
@@ -413,6 +441,7 @@ export type RouterMetadata = {
   public?: boolean; /* only available in /admin */
   callbackUrl?: string; /* only available in /admin */
   agentSecret?: string; /* only available in /admin */
+  hasAgentSecret?: boolean; /* only available in /admin */
 };
 
 export type SessionMetadata = {

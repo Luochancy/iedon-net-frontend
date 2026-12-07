@@ -15,7 +15,7 @@ See the LICENSE file in the project root for details.
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { showSnackbar, loggedIn, themeName } from '../../common/helper'
+import { showSnackbar, setLoggedInSession, themeName } from '../../common/helper'
 import { makeRequest, AuthQueryResponse, AuthRequestResponse, AuthChallengeResponse, AvailableAuthMethod } from '../../common/packetHandler'
 import config from '../../config'
 import OtpInput from '../../components/OtpInput.vue'
@@ -62,6 +62,12 @@ const submitAsn = async () => {
         showSnackbar(t('pages.signIn.couldNotFindAuthMethodShort'), 'error', 8000)
         return
       }
+      const webMethods = data.availableAuthMethods.filter(m => m.type !== AvailableAuthMethod.PASSWORD)
+      if (webMethods.length === 0) {
+        showSnackbar(t('pages.signIn.noWebAuthMethods'), 'error', 8000)
+        return
+      }
+      asn.value = String(val)
       authQueryResp.value = data
       authState = data.authState || ''
       currentStep.value = 'choose'
@@ -99,6 +105,8 @@ const goMethod = async (methodIdx: number) => {
       }
       authRequestResp.value = data
       selectedIndex.value = methodIdx
+      challengeText.value = ''
+      publicKey.value = ''
       challengeAuthState = data.authState || ''
       currentStep.value = 'challenge'
     }
@@ -143,7 +151,11 @@ const sshSignCommand = computed(() =>
 
 const emailSentSnackbar = ref(false)
 const copyBtnText = ref(t('pages.signIn.copy'))
-const emailAddr = computed(() => filteredMethods.value.find(m => Number(m.id) === selectedIndex.value)?.data || '')
+const emailAddr = computed(() =>
+  filteredMethods.value.find(
+    m => Number(m.id) === selectedIndex.value && m.type === AvailableAuthMethod.EMAIL
+  )?.data || ''
+)
 
 const copyChallengeCommand = async () => {
   const challenge = authRequestResp.value?.authChallenge || ''
@@ -213,12 +225,9 @@ const doVerify = async () => {
         showSnackbar(t('pages.signIn.signInFailed'), 'error', 8000)
         return
       }
-      if (data.token) localStorage.setItem('token', data.token)
-      localStorage.setItem('person', authQueryResp.value?.person || '')
-      localStorage.setItem('asn', asn.value)
-      localStorage.setItem('lastAsn', asn.value)
-      if (emailAddr.value) localStorage.setItem('email', emailAddr.value)
-      loggedIn.value = true
+      if (data.token) {
+        setLoggedInSession(data.token, asn.value, authQueryResp.value?.person || '')
+      }
       currentStep.value = 'done'
     }
   } catch {
@@ -245,12 +254,9 @@ const doVerifyEmail = async () => {
         challengeText.value = '' // clear the boxes so the user can re-enter
         return
       }
-      if (data.token) localStorage.setItem('token', data.token)
-      localStorage.setItem('person', authQueryResp.value?.person || '')
-      localStorage.setItem('asn', asn.value)
-      localStorage.setItem('lastAsn', asn.value)
-      if (emailAddr.value) localStorage.setItem('email', emailAddr.value)
-      loggedIn.value = true
+      if (data.token) {
+        setLoggedInSession(data.token, asn.value, authQueryResp.value?.person || '', emailAddr.value || undefined)
+      }
       currentStep.value = 'done'
     }
   } catch {
@@ -275,11 +281,9 @@ const doVerifySSH = async () => {
         showSnackbar(t('pages.signIn.sshVerifyFailed'), 'error', 8000)
         return
       }
-      if (data.token) localStorage.setItem('token', data.token)
-      localStorage.setItem('person', authQueryResp.value?.person || '')
-      localStorage.setItem('asn', asn.value)
-      localStorage.setItem('lastAsn', asn.value)
-      loggedIn.value = true
+      if (data.token) {
+        setLoggedInSession(data.token, asn.value, authQueryResp.value?.person || '')
+      }
       currentStep.value = 'done'
     }
   } catch {
@@ -302,30 +306,39 @@ const signInAgain = () => {
 
 // ── OIDC Login ──
 const startOidcLogin = async () => {
-  const state = Array.from(crypto.getRandomValues(new Uint8Array(32)))
-    .map(b => b.toString(16).padStart(2, '0')).join('')
-  const codeVerifier = Array.from(crypto.getRandomValues(new Uint8Array(32)))
-    .map(b => b.toString(16).padStart(2, '0')).join('')
+  if (!config.oidc.clientId) {
+    showSnackbar(t('pages.signIn.errorOccurred'), 'error', 5000)
+    return
+  }
+  try {
+    const state = Array.from(crypto.getRandomValues(new Uint8Array(32)))
+      .map(b => b.toString(16).padStart(2, '0')).join('')
+    const codeVerifier = Array.from(crypto.getRandomValues(new Uint8Array(32)))
+      .map(b => b.toString(16).padStart(2, '0')).join('')
 
-  const encoder = new TextEncoder()
-  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(codeVerifier))
-  const codeChallenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    const encoder = new TextEncoder()
+    const digest = await crypto.subtle.digest('SHA-256', encoder.encode(codeVerifier))
+    const codeChallenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 
-  sessionStorage.setItem('oidc_state', state)
-  sessionStorage.setItem('oidc_code_verifier', codeVerifier)
+    sessionStorage.setItem('oidc_state', state)
+    sessionStorage.setItem('oidc_code_verifier', codeVerifier)
 
-  const params = new URLSearchParams({
-    response_type: 'code',
-    client_id: config.oidc.clientId,
-    redirect_uri: config.openAuthCallback.oidc,
-    scope: config.oidc.scope,
-    state,
-    code_challenge: codeChallenge,
-    code_challenge_method: 'S256',
-  })
+    const params = new URLSearchParams({
+      response_type: 'code',
+      client_id: config.oidc.clientId,
+      redirect_uri: config.openAuthCallback.oidc,
+      scope: config.oidc.scope,
+      state,
+      code_challenge: codeChallenge,
+      code_challenge_method: 'S256',
+    })
 
-  window.location.href = `${config.oidc.authorizationEndpoint}?${params.toString()}`
+    window.location.href = `${config.oidc.authorizationEndpoint}?${params.toString()}`
+  } catch (error) {
+    console.error('OIDC login initialization failed:', error)
+    showSnackbar(t('pages.signIn.errorOccurred'), 'error', 5000)
+  }
 }
 
 onMounted(async () => {
@@ -411,7 +424,7 @@ onMounted(async () => {
                       {{ t('pages.signIn.authWithKioubit') }}
                     </v-btn>
                   </form>
-                  <v-btn v-if="config.openAuthOptions.enableOidc" color="secondary" variant="tonal" rounded="xl" size="large" class="text-none" style="width: 100%;" @click="startOidcLogin">
+                  <v-btn v-if="config.openAuthOptions.enableOidc && !!config.oidc.clientId" color="secondary" variant="tonal" rounded="xl" size="large" class="text-none" style="width: 100%;" @click="startOidcLogin">
                     <v-img src="https://auth.iedon.net/static/img/logo.svg" width="20" height="20" class="mr-2" />
                     {{ t('pages.signIn.authWithOidc') }}
                   </v-btn>

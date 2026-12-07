@@ -32,6 +32,23 @@ export const openNotification = (_placement: string, type: 'error' | 'info' | 's
 }
 
 export const loggedIn = ref(false)
+export const currentAsn = ref(localStorage.getItem('asn') || '')
+
+export const setLoggedInSession = (token: string, asn: string | number, person?: string, email?: string) => {
+  const normalizedAsn = String(asn).replace(/^AS/i, '').trim()
+  localStorage.setItem('token', token)
+  localStorage.setItem('asn', normalizedAsn)
+  localStorage.setItem('lastAsn', normalizedAsn)
+  localStorage.setItem('person', person || '')
+  if (email) {
+    localStorage.setItem('email', email)
+  } else {
+    localStorage.removeItem('email')
+  }
+  currentAsn.value = normalizedAsn
+  loggedIn.value = true
+}
+
 export const siteConfig: Ref<SiteConfigDataResponse> = ref({
   netAsn: config.configFallback.netAsn,
   netName: config.configFallback.netName,
@@ -40,7 +57,7 @@ export const siteConfig: Ref<SiteConfigDataResponse> = ref({
   maintenanceText: config.configFallback.maintenanceText
 })
 
-export const refreshSiteConfig = async (t: (i18n: string) => string) => {
+export const refreshSiteConfig = async (t: (i18n: string) => string): Promise<boolean> => {
   try {
     const resp = await makeRequest(t, '/list/config', undefined, true)
     if (resp.success && resp.response) {
@@ -58,10 +75,13 @@ export const refreshSiteConfig = async (t: (i18n: string) => string) => {
         document.title = `${siteInfo.title}`
       }
       if (siteConfig.value.maintenanceText !== '') openNotification("topLeft", "info", t('notification.maintenance'), maintenanceText, 20)
+      return true
     }
+    return false
   } catch (error) {
     console.error(error)
     siteConfig.value.footerText = config.configFallback.footerText
+    return false
   }
 }
 
@@ -81,10 +101,9 @@ export const useHeartBeat = (t: (i18n: string) => string) => {
   const heartBeat = async () => {
     // Skip heartbeat when page is in background (prevents false disconnect on app switch)
     if (!isPageVisible) return
-    let success = false
+    let serverReachable = false
     try {
-      await refreshSiteConfig(t)
-      success = true
+      serverReachable = await refreshSiteConfig(t)
     } catch (error) {
       console.error('refreshSiteConfig failed:', error)
     }
@@ -92,26 +111,24 @@ export const useHeartBeat = (t: (i18n: string) => string) => {
     try {
       const token = localStorage.getItem('token')
       const asn = localStorage.getItem('asn')
-      const person = localStorage.getItem('person')
-      if (asn && (person !== undefined && person !== null) && token) {
+      if (asn && token) {
+        currentAsn.value = asn
         loggedIn.value = true
         const resp = await makeRequest(t, '/token', undefined, true)
         if (resp.success && resp.response) {
           const data = resp.response as TokenRefreshResponse
           if (data && data.token) {
             localStorage.setItem('token', data.token)
-            success = true
+            serverReachable = true
           }
         }
       }
-      if (!success) loggedIn.value = false
     } catch (error) {
-      loggedIn.value = false
       console.error(error)
     }
 
     // Disconnect detection: track failures and notify user
-    if (!success) {
+    if (!serverReachable) {
       consecutiveFailures++
       if (consecutiveFailures >= 2 && !serverDisconnected.value) {
         serverDisconnected.value = true
@@ -148,7 +165,7 @@ export const registerPageTitle = (title: string) => {
 export const postCache = new Map<string, PostResponse>()
 
 export const IPV4_REGEX = /^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}$/
-export const IPV6_REGEX = /^(?:(?:[a-fA-F\d]{1,4}:){7}(?:[a-fA-F\d]{1,4}|:)|(?:[a-fA-F\d]{1,4}:){6}(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|:[a-fA-F\d]{1,4}|:)|(?:[a-fA-F\d]{1,4}:){5}(?::(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,2}|:)|(?:[a-fA-F\d]{1,4}:){4}(?:(?::[a-fA-F\d]{1,4}){0,1}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,3}|:)|(?:[a-fA-F\d]{1,4}:){3}(?:(?::[a-fA-F\d]{1,4}){0,2}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,4}|:)|(?:[a-fA-F\d]{1,4}:){2}(?:(?::[a-fA-F\d]{1,4}){0,3}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,5}|:)|(?:[a-fA-F\d]{1,4}:){1}(?:(?::[a-fA-F\d]{1,4}){0,4}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,6}|:)|(?::(?:(?::[a-fA-F\d]{1,4}){0,5}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,7}|:)))(?:%[0-9a-zA-Z]{1,})?$/
+export const IPV6_REGEX = /^(?:(?:[a-fA-F\d]{1,4}:){7}(?:[a-fA-F\d]{1,4}|:)|(?:[a-fA-F\d]{1,4}:){6}(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|:[a-fA-F\d]{1,4}|:)|(?:[a-fA-F\d]{1,4}:){5}(?::(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,2}|:)|(?:[a-fA-F\d]{1,4}:){4}(?:(?::[a-fA-F\d]{1,4}){0,1}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,3}|:)|(?:[a-fA-F\d]{1,4}:){3}(?:(?::[a-fA-F\d]{1,4}){0,2}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,4}|:)|(?:[a-fA-F\d]{1,4}:){2}(?:(?::[a-fA-F\d]{1,4}){0,3}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,5}|:)|(?:[a-fA-F\d]{1,4}:){1}(?:(?::[a-fA-F\d]{1,4}){0,4}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,6}|:)|(?::(?:(?::[a-fA-F\d]{1,4}){0,5}:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)){3}|(?::[a-fA-F\d]{1,4}){1,7}|:)))$/
 
 export const ASN_MIN = 0
 export const ASN_MAX = 4294967295
@@ -163,7 +180,7 @@ export const formatDate = (dateString: string) => {
 export const formatRelativeTime = (dateString: string, t: (key: string) => string) => {
   const now = dayjs()
   const target = dayjs(dateString)
-  const diffSeconds = now.diff(target, 'second')
+  const diffSeconds = Math.max(0, now.diff(target, 'second'))
 
   if (diffSeconds < 60) {
     return `${diffSeconds} ${t('pages.metrics.timeAgo.seconds')}`
@@ -180,10 +197,10 @@ export const formatRelativeTime = (dateString: string, t: (key: string) => strin
 }
 
 export const formatBytes = (bytes: number) => {
-  if (bytes === 0) return '0 B'
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
   const k = 1024
   const sizes = ['B', 'K', 'M', 'G', 'T', 'P', 'E']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
+  const i = Math.min(Math.max(0, Math.floor(Math.log(bytes) / Math.log(k))), sizes.length - 1)
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i]
 }
 
@@ -223,7 +240,11 @@ export const getProbeStatusWeight = (key: ProbeStatusKey) => PROBE_PRIORITY[key]
 
 export const sessionMgmtSearchText = ref('')
 
-export const isAdmin = computed(() => siteConfig.value.netAsn === localStorage.getItem('asn'))
+export const isAdmin = computed(() => {
+  const netAsn = (siteConfig.value.netAsn || '').replace(/^AS/i, '').trim()
+  const userAsn = (currentAsn.value || '').replace(/^AS/i, '').trim()
+  return loggedIn.value && !!netAsn && !!userAsn && netAsn === userAsn
+})
 
 const SUPPORTED_THEMES = ['light', 'dark'] as const
 export type ThemeName = typeof SUPPORTED_THEMES[number]

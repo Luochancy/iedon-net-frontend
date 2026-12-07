@@ -17,7 +17,7 @@ import { onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { AuthOpenResponse, makeRequest } from '../../common/packetHandler'
-import { loggedIn, registerPageTitle, showSnackbar } from '../../common/helper'
+import { registerPageTitle, setLoggedInSession, showSnackbar } from '../../common/helper'
 
 const t = useI18n().t
 const router = useRouter()
@@ -39,6 +39,7 @@ onMounted(async () => {
 
     if (type === 'kioubit') kioubit()
     else if (type === 'oidc') oidcLogin()
+    else signInFailed()
 })
 
 const signInFailed = () => {
@@ -48,16 +49,14 @@ const signInFailed = () => {
 
 const oidcLogin = async () => {
     try {
-        const code = route.query.code as string
-        const state = route.query.state as string
-        if (!code || !state) return signInFailed()
-
         const savedState = sessionStorage.getItem('oidc_state')
         const codeVerifier = sessionStorage.getItem('oidc_code_verifier')
         sessionStorage.removeItem('oidc_state')
         sessionStorage.removeItem('oidc_code_verifier')
 
-        if (!savedState || state !== savedState || !codeVerifier) return signInFailed()
+        const code = route.query.code as string
+        const state = route.query.state as string
+        if (!code || !state || !savedState || state !== savedState || !codeVerifier) return signInFailed()
 
         const resp = await makeRequest(t, '/auth', {
             action: 'open',
@@ -68,14 +67,7 @@ const oidcLogin = async () => {
             const data = resp.response as AuthOpenResponse
             if (!data || !data.authResult) return signInFailed()
 
-            localStorage.setItem('token', data.token)
-            localStorage.setItem('asn', data.asn.toString())
-            localStorage.setItem('lastAsn', data.asn.toString())
-
-            if (data.person) localStorage.setItem('person', data.person)
-            if (data.email) localStorage.setItem('email', data.email)
-
-            loggedIn.value = true
+            setLoggedInSession(data.token, data.asn, data.person, data.email)
 
             showSnackbar(t('pages.signIn.welcomeBack', { name: data.person || data.asn }))
             router.replace({ path: '/' })
@@ -105,14 +97,7 @@ const kioubit = async () => {
             const data = resp.response as AuthOpenResponse
             if (!data || !data.authResult) return signInFailed()
 
-            localStorage.setItem('token', data.token)
-            localStorage.setItem('asn', data.asn.toString())
-            localStorage.setItem('lastAsn', data.asn.toString())
-
-            if (data.person) localStorage.setItem('person', data.person)
-            if (data.email) localStorage.setItem('email', data.email)
-
-            loggedIn.value = true
+            setLoggedInSession(data.token, data.asn, data.person, data.email)
 
             showSnackbar(t('pages.signIn.welcomeBack', { name: data.person || data.asn }))
             router.replace({ path: '/' })
