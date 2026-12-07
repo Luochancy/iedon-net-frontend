@@ -73,6 +73,18 @@ const handleResize = () => {
     isMobile.value = window.innerWidth < 960
 }
 
+// Keep active tab valid when isAdmin flips (e.g. after async siteConfig load or login)
+watch(isAdmin, (adminNow) => {
+    const validKeys = adminNow
+        ? ['manageSessions', 'manageConfig', 'myAccount']
+        : ['mySessions', 'myAccount']
+    if (!validKeys.includes(selectedKeys.value[0])) {
+        const defaultTab = adminNow ? 'manageSessions' : 'mySessions'
+        selectedKeys.value = [defaultTab]
+        manageSelectedTab.value = defaultTab
+    }
+})
+
 // Sync from shared state (set by LayoutHeader drawer on mobile)
 watch(manageSelectedTab, (newTab) => {
     if (selectedKeys.value[0] !== newTab) {

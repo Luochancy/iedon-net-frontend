@@ -180,7 +180,22 @@ const handleEdit = (session: Session) => {
     emit('edit', session)
 }
 
-const stopPropagation = (event: MouseEvent) => event.stopPropagation()
+const getVuetifyStatusColor = (status: SessionStatus): string => {
+    switch (getStatusColor(status)) {
+        case 'green':
+            return 'success'
+        case 'red':
+        case 'volcano':
+            return 'error'
+        case 'orange':
+            return 'warning'
+        case 'blue':
+        case 'geekblue':
+            return 'info'
+        default:
+            return 'grey'
+    }
+}
 
 // Status color mapping
 const getStatusColor = (status: SessionStatus) => {
@@ -276,7 +291,7 @@ const getStatusSortValue = (session: Session) => {
     const probeScore = getProbeSortValue(session)
     const bgpDisplay = getBgpStatusDisplay(session)
     if (bgpDisplay) {
-        const establishedCount = bgpDisplay.filter(bgp => bgp.text === 'Established').length
+        const establishedCount = bgpDisplay.filter(bgp => bgp.connected).length
         const totalCount = bgpDisplay.length
         // Composite sort value: session status * 1000 + established count * 10 + total count + probe signal
         return session.status * 1000 + establishedCount * 10 + totalCount + probeScore
@@ -323,7 +338,7 @@ const PROBE_STATUS_COLORS: Record<ProbeStatusKey, string> = {
         <v-data-table
             class="session-table"
             :class="themeName"
-            :headers="columns.map((c: any) => ({ title: c.title, key: c.dataIndex, sortable: !!c.sorter, align: c.align || 'start' }))"
+            :headers="columns.map((c: any) => ({ title: c.title, key: c.dataIndex, sortable: !!c.sorter, sortRaw: c.sorter, align: c.align || 'start' }))"
             :items="filteredSessions"
             :loading="loading"
             density="comfortable"
@@ -404,7 +419,7 @@ const PROBE_STATUS_COLORS: Record<ProbeStatusKey, string> = {
                 <template v-else>
                     <!-- Show regular status -->
                      <div class="bgpStatus">
-                        <v-chip size="x-small" :color="getStatusColor(item.status) === 'green' ? 'success' : getStatusColor(item.status) === 'red' ? 'error' : getStatusColor(item.status) === 'orange' ? 'warning' : getStatusColor(item.status) === 'blue' ? 'info' : 'grey'" variant="flat" class="status-tag">
+                        <v-chip size="x-small" :color="getVuetifyStatusColor(item.status)" variant="flat" class="status-tag">
                             {{ t(`pages.manage.session.statusCode['${item.status}']`) }}
                         </v-chip>
                     </div>

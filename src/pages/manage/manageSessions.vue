@@ -44,14 +44,15 @@ const fetchSessions = async () => {
     try {
         loading.value = true;
 
-        let resp = await makeRequest(t, "/list/routers");
+        let resp = await makeRequest(t, "/admin", {
+            action: "enumRouters",
+        });
         if (resp.success && resp.response) {
             const data = resp.response as RoutersResponse;
             if (data && Array.isArray(data.routers)) {
                 routers.value = data.routers.sort((a, b) =>
                     ("" + a.name).localeCompare(b.name)
                 );
-                localStorage.setItem("routers", JSON.stringify(routers.value));
             }
         }
 

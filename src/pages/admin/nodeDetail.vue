@@ -43,7 +43,7 @@ onMounted(async () => {
         return
     }
     if (!isAdmin.value) {
-        showSnackbar(t('pages.manage.manageSessions'), 'error')
+        showSnackbar(t('packetHandler.err_UNAUTHORIZED'), 'error')
         router.replace({ path: '/manage' })
         return
     }
@@ -74,9 +74,16 @@ const fetchNode = async () => {
 // ============================================================
 // Helpers
 // ============================================================
+const AGENT_ONLINE_THRESHOLD_MS = 15 * 60 * 1000
+
 const isAgentOnline = computed(() => {
     if (!node.value) return false
-    return !!node.value.metric && typeof (node.value.metric as any).uptime === 'number' && (node.value.metric as any).uptime > 0
+    const m = node.value.metric as any
+    if (!m || typeof m.uptime !== 'number' || m.uptime <= 0) return false
+    if (typeof m.timestamp === 'number' && m.timestamp > 0) {
+        return Date.now() - m.timestamp < AGENT_ONLINE_THRESHOLD_MS
+    }
+    return true
 })
 
 const formatUptime = (seconds: number) => {
@@ -200,9 +207,8 @@ const saveEdit = async () => {
             sessionCapacity: Number(f.sessionCapacity), callbackUrl: f.callbackUrl,
             ipv4: f.ipv4 || null, ipv6: f.ipv6 || null, ipv6LinkLocal: f.ipv6LinkLocal || null,
             linkTypes: f.linkTypes, extensions: f.extensions, allowedPolicies: f.allowedPolicies,
-            agentSecret: f.agentSecret || '',
         }
-        if (!nullOrEmpty(f.agentSecret)) data.agentSecret = f.agentSecret
+        if (f.rotateSecret && !nullOrEmpty(f.agentSecret)) data.agentSecret = f.agentSecret
         const resp = await makeRequest(t, '/admin', data)
         if (resp.success) {
             editModalVisible.value = false
@@ -273,7 +279,14 @@ const saveEdit = async () => {
                             </v-col>
                             <v-col cols="12">
                                 <div class="text-caption text-medium-emphasis">{{ t('pages.manage.nodes.agentSecret') }}</div>
-                                <div class="text-body-2 mt-1 font-mono">{{ node.agentSecret || '—' }}</div>
+                                <v-chip
+                                    :color="(node.hasAgentSecret || !!node.agentSecret) ? 'success' : 'default'"
+                                    size="x-small"
+                                    variant="tonal"
+                                    class="mt-1"
+                                >
+                                    {{ (node.hasAgentSecret || !!node.agentSecret) ? t('pages.manage.nodes.secretSet') : t('pages.manage.nodes.secretNotSet') }}
+                                </v-chip>
                             </v-col>
                             <v-col cols="12" sm="6" md="3">
                                 <div class="text-caption text-medium-emphasis">{{ t('pages.manage.nodes.location') }}</div>
@@ -491,6 +504,7 @@ const saveEdit = async () => {
                                 </v-chip>
                             </div>
                             <v-switch v-model="editForm.rotateSecret"
+                                @update:model-value="(val: any) => { if (!val) editForm.agentSecret = '' }"
                                 :label="t('pages.manage.nodes.rotateSecret')"
                                 color="warning" density="compact" hide-details class="mb-2" />
                             <v-text-field v-if="editForm.rotateSecret"

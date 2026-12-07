@@ -39,7 +39,7 @@ import mila from 'markdown-it-link-attributes'
 // Raw HTML passthrough stays off: the rendered result is fed to v-html and the
 // project ships no sanitiser.
 const md = new markdown_it()
-md.use(mila, { attrs: { target: '_blank' } })
+md.use(mila, { attrs: { target: '_blank', rel: 'noopener noreferrer' } })
 
 const { t, locale } = useI18n()
 const router = useRouter()
@@ -493,6 +493,7 @@ const interfaceMetricsOption = computed(() => {
             trigger: 'axis',
             axisPointer: { type: 'cross' },
             formatter: (params: any) => {
+                if (!Array.isArray(params) || params.length === 0) return ''
                 let html = `<div style="margin:0;line-height:1;">${params[0].axisValue}</div>`
                 params.forEach((p: any) => {
                     html += `<div style="margin:5px 0 0;line-height:1;">` +
@@ -551,6 +552,7 @@ const rttMetricsOption = computed(() => {
             trigger: 'axis',
             axisPointer: { type: 'cross' },
             formatter: (params: any) => {
+                if (!Array.isArray(params) || params.length === 0) return ''
                 let html = `${params[0].axisValue}<br/>`
                 params.forEach((item: any) => {
                     const shown = item.value === -1 ? t('pages.metrics.timeout') : `${item.value}ms`
@@ -655,7 +657,7 @@ const canToggleOff = computed(() =>
 
 const canToggleOn = computed(() =>
     sessionMetadata.value?.status === SessionStatus.DISABLED ||
-    sessionMetadata.value?.status === SessionStatus.TEARDOWN)
+    (isAdmin.value && sessionMetadata.value?.status === SessionStatus.TEARDOWN))
 
 const canEdit = computed(() => {
     const s = sessionMetadata.value?.status
@@ -687,7 +689,9 @@ const fetchSessionMetrics = async () => {
 
 const fetchRouterInfo = async () => {
     try {
-        const resp = await makeRequest(t, '/list/routers')
+        const resp = isAdmin.value
+            ? await makeRequest(t, '/admin', { action: 'enumRouters' })
+            : await makeRequest(t, '/list/routers')
         if (resp.success && resp.response) {
             const data = resp.response as RoutersResponse
             if (Array.isArray(data?.routers)) {
@@ -728,14 +732,14 @@ const canRefreshData = () => {
     }
 }
 
-const refreshData = async () => {
+const refreshData = async (silent = false) => {
     try {
-        loading.value = true
+        if (!silent) loading.value = true
         await fetchAll()
     } catch (error) {
         console.error(error)
     } finally {
-        loading.value = false
+        if (!silent) loading.value = false
     }
     if (canRefreshData()) startCountdownTimer()
 }
@@ -747,11 +751,15 @@ const stopCountdownTimer = () => {
     }
 }
 
+const MIN_STALE_RETRY_SECONDS = 60
+
 const startCountdownTimer = () => {
     if (!canRefreshData() || !sessionMetrics.value?.timestamp) return
 
     const nextUpdate = sessionMetrics.value.timestamp * 1000 + config.metricPageRefreshInterval
-    countdownSeconds.value = Math.floor(Math.max(0, nextUpdate - Date.now()) / 1000)
+    const remaining = Math.floor((nextUpdate - Date.now()) / 1000)
+    // Prevent 1-second infinite request storm when metrics timestamp is stale (e.g. offline agent or PROBLEM session)
+    countdownSeconds.value = remaining > 0 ? remaining : MIN_STALE_RETRY_SECONDS
 
     stopCountdownTimer()
     countdownInterval = setInterval(() => {
@@ -759,7 +767,7 @@ const startCountdownTimer = () => {
             countdownSeconds.value--
         } else {
             stopCountdownTimer()
-            refreshData()
+            refreshData(true)
         }
     }, 1000)
 }
@@ -810,7 +818,10 @@ const setupCodeListeners = () => {
 }
 
 const codeBlockWatcher = watchEffect(() => {
-    if (sessionInfo.value?.parsed) {
+    // Track cardRef.value and loading.value so listeners attach once the DOM exits loading state
+    const el = cardRef.value
+    const parsed = sessionInfo.value?.parsed
+    if (el && parsed && !loading.value) {
         cleanupCodeListeners()
         nextTick(setupCodeListeners)
     }

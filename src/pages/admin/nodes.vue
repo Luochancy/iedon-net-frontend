@@ -35,7 +35,7 @@ onMounted(async () => {
         return
     }
     if (!isAdmin.value) {
-        showSnackbar(t('pages.manage.manageSessions'), 'error')
+        showSnackbar(t('packetHandler.err_UNAUTHORIZED'), 'error')
         router.replace({ path: '/manage' })
         return
     }
@@ -74,14 +74,20 @@ const sessionCapacityColor = (count: number, capacity: number) => {
     return 'default'
 }
 
+const AGENT_ONLINE_THRESHOLD_MS = 15 * 60 * 1000
+
 const isAgentOnline = (item: RouterMetadata) => {
     const m = item.metric as any
-    return !!m && typeof m.uptime === 'number' && m.uptime > 0
+    if (!m || typeof m.uptime !== 'number' || m.uptime <= 0) return false
+    if (typeof m.timestamp === 'number' && m.timestamp > 0) {
+        return Date.now() - m.timestamp < AGENT_ONLINE_THRESHOLD_MS
+    }
+    return true
 }
 
 const getAgentUptime = (item: RouterMetadata): string => {
+    if (!isAgentOnline(item)) return 'Offline'
     const m = item.metric as any
-    if (!m || typeof m.uptime !== 'number' || m.uptime <= 0) return 'Offline'
     return formatUptime(m.uptime)
 }
 
@@ -296,10 +302,10 @@ const addOrEdit = async () => {
             allowedPolicies: f.allowedPolicies,
         }
 
-        if (!nullOrEmpty(f.agentSecret)) {
+        if (!isEditing.value) {
             data.agentSecret = f.agentSecret
-        } else if (!isEditing.value) {
-            data.agentSecret = ''
+        } else if (f.rotateSecret && !nullOrEmpty(f.agentSecret)) {
+            data.agentSecret = f.agentSecret
         }
 
         if (isEditing.value) {
@@ -488,6 +494,7 @@ const addOrEdit = async () => {
                             </template>
                             <template v-else>
                                 <v-switch v-model="modalForm.rotateSecret"
+                                    @update:model-value="(val: any) => { if (!val) modalForm.agentSecret = '' }"
                                     :label="t('pages.manage.nodes.rotateSecret')"
                                     color="warning" density="compact" hide-details class="mb-2" />
                                 <v-text-field v-if="modalForm.rotateSecret"

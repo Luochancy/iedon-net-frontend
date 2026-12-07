@@ -31,28 +31,41 @@ onMounted(async () => {
         router.replace({ path: '/signin' })
         return
     }
+    loading.value = true
+    try {
+        await refreshSiteConfig(t)
+        configForm.value = { ...siteConfig.value }
+    } finally {
+        loading.value = false
+    }
 })
 
 const saveConfig = async () => {
-    if (nullOrEmpty(configForm.value.netAsn) || nullOrEmpty(configForm.value.netName) ||
-        isNaN(Number(configForm.value.netAsn)) || Number(configForm.value.netAsn) < ASN_MIN || Number(configForm.value.netAsn) > ASN_MAX) {
+    const trimmedAsn = String(configForm.value.netAsn ?? '').trim()
+    const parsedAsn = Number(trimmedAsn)
+    if (nullOrEmpty(trimmedAsn) || !/^\d+$/.test(trimmedAsn) || nullOrEmpty(configForm.value.netName) ||
+        !Number.isSafeInteger(parsedAsn) || parsedAsn < ASN_MIN || parsedAsn > ASN_MAX) {
         showSnackbar(t('pages.peering.inputValid'), 'error')
         return
     }
     try {
         loading.value = true
-        await makeRequest(t, '/admin', {
+        const resp = await makeRequest(t, '/admin', {
             action: 'config',
-            netAsn: configForm.value.netAsn,
+            netAsn: trimmedAsn,
             netName: configForm.value.netName,
             netDesc: configForm.value.netDesc || null,
             footerText: configForm.value.footerText || null,
             maintenanceText: configForm.value.maintenanceText || null
         })
+        if (resp.success) {
+            showSnackbar(t('notification.success'), 'success')
+        }
     } catch (error) {
         console.error(error)
     } finally {
         await refreshSiteConfig(t)
+        configForm.value = { ...siteConfig.value }
         loading.value = false
     }
 }
