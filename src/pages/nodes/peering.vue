@@ -17,7 +17,7 @@ import { computed, nextTick, onMounted, onUnmounted, Ref, ref, watch } from 'vue
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { showSnackbar, ASN_MAX, ASN_MIN, isAdmin, loggedIn, registerPageTitle } from '../../common/helper'
-import { CurrentSessionMetadata, GetCurrentSessionResponse, makeRequest, RouterInfoResponse, RouterMetadata, RoutingPolicy, SessionMetadata } from '../../common/packetHandler'
+import { CurrentSessionMetadata, GetCurrentSessionResponse, makeRequest, RouterInfoResponse, RouterMetadata, RoutersResponse, RoutingPolicy } from '../../common/packetHandler'
 import RouterLocationAvatar from '../../components/RouterLocationAvatar.vue'
 import stepsBar from './stepsBar.vue'
 import preferenceBox from './preferenceBox.vue'
@@ -70,6 +70,35 @@ const currentStepNumber = computed(() => {
 
 watch(currentStep, () => nextTick(() => window.scrollTo({ top: 0, behavior: 'smooth' })))
 
+const getDefaultMtuForLinkType = (linkType: string, info?: RouterInfoResponse | null): number => {
+    if (linkType === 'wireguard') return 1420
+    if (linkType === 'direct') return info?.directLocalIps?.defaultMTU || 1500
+    if (linkType === 'gre') return 1476
+    if (linkType === 'ip6gre') return 1456
+    return 1420
+}
+
+const fetchRouterByUuid = async (): Promise<RouterMetadata | null> => {
+    if (!nodeUuid) return null
+    try {
+        const resp = isAdmin.value
+            ? await makeRequest(t, '/admin', { action: 'enumRouters' })
+            : await makeRequest(t, '/list/routers')
+        if (resp.success && resp.response) {
+            const data = resp.response as RoutersResponse
+            if (data && Array.isArray(data.routers)) {
+                if (!isAdmin.value) {
+                    localStorage.setItem('routers', JSON.stringify(data.routers))
+                }
+                return data.routers.find(r => r.uuid === nodeUuid) || null
+            }
+        }
+    } catch (error) {
+        console.error(error)
+    }
+    return null
+}
+
 onMounted(async () => {
     window.scrollTo({ top: 0, behavior: 'smooth' })
     if (!loggedIn.value) {
@@ -78,9 +107,20 @@ onMounted(async () => {
         return
     }
     if (!node.value) {
+        loading.value = true
+        node.value = await fetchRouterByUuid()
+        loading.value = false
+    }
+    if (!node.value) {
         showSnackbar(t('pages.peering.couldNotGetData'), 'error')
         router.back()
         return
+    }
+
+    if (!preferenceForm.value.linkType && node.value.linkTypes?.length) {
+        preferenceForm.value.linkType = node.value.linkTypes[0]
+        preferenceForm.value.bgpExtensions = [...(node.value.extensions || [])]
+        interfaceForm.value.mtu = getDefaultMtuForLinkType(preferenceForm.value.linkType)
     }
 
     registerPageTitle(`${node.value?.name} ${t('header.nodes')}`)
@@ -108,8 +148,19 @@ const routerInfo: Ref<RouterInfoResponse | null> = ref(null)
 const reuseExistingConfig = ref(false)
 const oldRouterInfo: Ref<RouterInfoResponse | null> = ref(null)
 
-// Watch for link type changes to reset reuse config
-closeWatchLinkTypeChange = watch(() => preferenceForm.value.linkType, (newLinkType) => {
+// Watch for link type changes to reset reuse config and update default MTU when user switches linkType
+let isPopulatingExistingSession = false
+closeWatchLinkTypeChange = watch(() => preferenceForm.value.linkType, (newLinkType, oldLinkType) => {
+    if (isPopulatingExistingSession) return
+    if (newLinkType && newLinkType !== oldLinkType) {
+        interfaceForm.value.mtu = getDefaultMtuForLinkType(newLinkType, routerInfo.value)
+        if (newLinkType === 'direct') {
+            interfaceForm.value.endpoint = ''
+            interfaceForm.value.credential = ''
+        } else if (newLinkType === 'gre' || newLinkType === 'ip6gre') {
+            interfaceForm.value.credential = ''
+        }
+    }
     if (isEditMode && existingSession.value) {
         if (existingSession.value.type === newLinkType && oldRouterInfo.value) {
             // Same link type and we have old router info, default to reuse
@@ -155,8 +206,16 @@ const getRouterInfo = async () => {
                 const data = resp.response as RouterInfoResponse
                 if (data) {
                     routerInfo.value = data
+                    if (!isEditMode && preferenceForm.value.linkType === 'direct' && data.directLocalIps?.defaultMTU) {
+                        interfaceForm.value.mtu = data.directLocalIps.defaultMTU
+                    }
                 }
             }
+        }
+
+        // Only advance to Step 2 when routerInfo was actually retrieved
+        if (!routerInfo.value) {
+            return
         }
 
         currentStep.value = 'interface'
@@ -176,24 +235,26 @@ const interfaceForm = ref({
     ipv6LinkLocal: '',
     endpoint: '',
     credential: '',
-    mtu: 1280
+    mtu: getDefaultMtuForLinkType(node.value?.linkTypes[0] || '')
 })
 
 const startPeering = async () => {
     try {
         loading.value = true
+        const isDirect = preferenceForm.value.linkType === 'direct'
+        const isGre = preferenceForm.value.linkType === 'gre' || preferenceForm.value.linkType === 'ip6gre'
         const options = {
             action: isEditMode ? 'modify' : 'add',
             router: node.value?.uuid,
-            ipv4: interfaceForm.value.ipv4,
-            ipv6: interfaceForm.value.ipv6,
-            ipv6LinkLocal: interfaceForm.value.ipv6LinkLocal,
+            ipv4: interfaceForm.value.useIpv4 ? interfaceForm.value.ipv4.trim() : '',
+            ipv6: interfaceForm.value.useIpv6 ? interfaceForm.value.ipv6.trim() : '',
+            ipv6LinkLocal: interfaceForm.value.useIpv6LinkLocal ? interfaceForm.value.ipv6LinkLocal.trim() : '',
             type: preferenceForm.value.linkType,
             extensions: preferenceForm.value.bgpExtensions,
             policy: preferenceForm.value.routingPolicy,
             mtu: interfaceForm.value.mtu,
-            endpoint: interfaceForm.value.endpoint,
-            credential: interfaceForm.value.credential,
+            endpoint: isDirect ? '' : interfaceForm.value.endpoint.trim(),
+            credential: (isDirect || isGre) ? '' : interfaceForm.value.credential.trim(),
             data: routerInfo.value
         }
 
@@ -232,6 +293,7 @@ const loadExistingSession = async () => {
             existingSession.value = exist
             // Pre-populate the forms with existing session data
             if (existingSession.value) {
+                isPopulatingExistingSession = true
                 preferenceForm.value.asn = existingSession.value.asn.toString()
                 preferenceForm.value.linkType = existingSession.value.type
                 preferenceForm.value.bgpExtensions = existingSession.value.extensions
@@ -249,12 +311,15 @@ const loadExistingSession = async () => {
                 interfaceForm.value.useIpv6 = !!existingSession.value.ipv6
                 interfaceForm.value.useIpv6LinkLocal = !!existingSession.value.ipv6LinkLocal
 
-                // Store old router info if available
-                if (existingSession.value.data && typeof existingSession.value.data === 'object' && 'info' in existingSession.value.data && 'passthrough' in existingSession.value.data) {
+                // Store old router info if available (direct Ethernet returns passthrough + directLocalIps without info)
+                if (existingSession.value.data && typeof existingSession.value.data === 'object' && 'passthrough' in existingSession.value.data) {
                     oldRouterInfo.value = { ...existingSession.value.data } as RouterInfoResponse
                     // Default to reusing existing config in edit mode
                     reuseExistingConfig.value = true
                 }
+                nextTick(() => {
+                    isPopulatingExistingSession = false
+                })
             }
         }
     } catch (error) {

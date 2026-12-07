@@ -14,10 +14,38 @@ See the LICENSE file in the project root for details.
 -->
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { IPV4_REGEX, IPV6_REGEX, openNotification } from '../../common/helper'
+import { IPV4_REGEX, IPV6_REGEX } from '../../common/helper'
 import { RouterInfoResponse, RouterMetadata } from '../../common/packetHandler'
 import PeerInfoCard from './peerInfoCard.vue'
-import { onUnmounted, ref, watchEffect } from 'vue'
+import { ref } from 'vue'
+
+const HOSTNAME_REGEX = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/
+const IPV6_LINK_LOCAL_PREFIX_RE = /^fe[89ab][0-9a-f]:/i
+
+const parseHostPortEndpoint = (raw: string): string | null => {
+    const s = raw.trim()
+    if (!s || /[\s/@?#\\]/.test(s)) return null
+    let host = ''
+    let portStr = ''
+    if (s.startsWith('[')) {
+        const closeIdx = s.indexOf(']')
+        if (closeIdx === -1 || s[closeIdx + 1] !== ':') return null
+        host = s.slice(1, closeIdx)
+        portStr = s.slice(closeIdx + 2)
+        if (!IPV6_REGEX.test(host)) return null
+    } else {
+        const colonIdx = s.lastIndexOf(':')
+        if (colonIdx <= 0 || s.indexOf(':') !== colonIdx) return null
+        host = s.slice(0, colonIdx)
+        portStr = s.slice(colonIdx + 1)
+        if (!IPV4_REGEX.test(host) && !HOSTNAME_REGEX.test(host)) return null
+        if (host.length > 253) return null
+    }
+    if (!/^\d{1,5}$/.test(portStr)) return null
+    const port = Number(portStr)
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+    return s.startsWith('[') ? `[${host}]:${port}` : `${host}:${port}`
+}
 
 const showErrorDialog = ref(false)
 const errorDialogTitle = ref('')
@@ -53,25 +81,20 @@ const props = defineProps<{
 
 const t = useI18n().t
 
-// Set default MTU based on linkType
-const closeWatch = watchEffect(() => {
-    if (props.preferenceForm.linkType === 'wireguard') {
-        props.interfaceForm.mtu = 1420
-    } else if (props.preferenceForm.linkType === 'direct') {
-        // Use default from routerInfo if available, fallback to 1500
-        props.interfaceForm.mtu = props.routerInfo?.directLocalIps?.defaultMTU || 1500
-    } else if (props.preferenceForm.linkType === 'gre') {
-        props.interfaceForm.mtu = 1476
-    } else if (props.preferenceForm.linkType === 'ip6gre') {
-        props.interfaceForm.mtu = 1456
-    }
-})
-
-onUnmounted(() => {
-    closeWatch()
-})
-
 const checkAndContinue = () => {
+    props.interfaceForm.ipv4 = props.interfaceForm.useIpv4 ? props.interfaceForm.ipv4.trim() : ''
+    props.interfaceForm.ipv6 = props.interfaceForm.useIpv6 ? props.interfaceForm.ipv6.trim() : ''
+    props.interfaceForm.ipv6LinkLocal = props.interfaceForm.useIpv6LinkLocal ? props.interfaceForm.ipv6LinkLocal.trim() : ''
+    props.interfaceForm.endpoint = props.interfaceForm.endpoint.trim()
+    props.interfaceForm.credential = props.interfaceForm.credential.trim()
+
+    if (props.preferenceForm.linkType === 'direct') {
+        props.interfaceForm.endpoint = ''
+        props.interfaceForm.credential = ''
+    } else if (props.preferenceForm.linkType === 'gre' || props.preferenceForm.linkType === 'ip6gre') {
+        props.interfaceForm.credential = ''
+    }
+
     if ((!props.interfaceForm.ipv4 && !props.interfaceForm.ipv6 && !props.interfaceForm.ipv6LinkLocal) ||
         (!props.interfaceForm.useIpv4 && !props.interfaceForm.useIpv6 && !props.interfaceForm.useIpv6LinkLocal)) {
         showError(t('pages.peering.step2'), t('pages.peering.mustEnableAtleastOneProtocol'))
@@ -86,7 +109,7 @@ const checkAndContinue = () => {
         return
     }
 
-    if (!props.interfaceForm.mtu || props.interfaceForm.mtu < 1280 || props.interfaceForm.mtu > 9999) {
+    if (!props.interfaceForm.mtu || !Number.isInteger(props.interfaceForm.mtu) || props.interfaceForm.mtu < 1280 || props.interfaceForm.mtu > 9999) {
         showError(t('pages.peering.step2'), t('pages.peering.inputValidMTU'))
         return
     }
@@ -103,12 +126,7 @@ const checkAndContinue = () => {
         return
     }
 
-    if (!props.interfaceForm.useIpv4) props.interfaceForm.ipv4 = ''
-    if (!props.interfaceForm.useIpv6) props.interfaceForm.ipv6 = ''
-    if (!props.interfaceForm.useIpv6LinkLocal) props.interfaceForm.ipv6LinkLocal = ''
-
     try {
-
         if ((props.interfaceForm.ipv4 !== '' && !IPV4_REGEX.test(props.interfaceForm.ipv4)) ||
             (props.interfaceForm.ipv6 !== '' && !IPV6_REGEX.test(props.interfaceForm.ipv6)) ||
             (props.interfaceForm.ipv6LinkLocal !== '' && !IPV6_REGEX.test(props.interfaceForm.ipv6LinkLocal))) {
@@ -116,40 +134,33 @@ const checkAndContinue = () => {
         }
 
         if (props.interfaceForm.ipv6LinkLocal !== '' &&
-            props.interfaceForm.ipv6LinkLocal.toLowerCase().indexOf('fe80::') === -1
-            && props.interfaceForm.ipv6LinkLocal.toLowerCase().indexOf('fe80:0000:0000:0000:') === -1
-        ) {
-            openNotification("topLeft", "error", t('notification.error'), t('pages.peering.inputValid'), 15)
+            !IPV6_LINK_LOCAL_PREFIX_RE.test(props.interfaceForm.ipv6LinkLocal)) {
             throw new Error('Invalid IPv6 Link Local')
         }
 
-        if (props.interfaceForm.endpoint.trim() !== '') {
-            if (props.interfaceForm.endpoint.indexOf(':') === -1 &&
-                props.preferenceForm.linkType !== 'gre' &&
-                props.preferenceForm.linkType !== 'ip6gre' &&
-                props.preferenceForm.linkType !== 'direct'
-            ) throw new Error('Invalid endpoint')
-
-            if (props.preferenceForm.linkType === 'gre' ||
-                props.preferenceForm.linkType === 'ip6gre' ||
-                props.preferenceForm.linkType === 'direct') {
-                if (props.preferenceForm.linkType === 'gre') {
-                    if (!IPV4_REGEX.test(props.interfaceForm.endpoint)) throw new Error('Invalid endpoint for GRE')
-                } else if (props.preferenceForm.linkType === 'ip6gre') {
-                    if (!IPV6_REGEX.test(props.interfaceForm.endpoint)) throw new Error('Invalid endpoint for IP6GRE')
+        if (props.interfaceForm.endpoint !== '') {
+            if (props.preferenceForm.linkType === 'gre') {
+                if (!IPV4_REGEX.test(props.interfaceForm.endpoint)) throw new Error('Invalid endpoint for GRE')
+            } else if (props.preferenceForm.linkType === 'ip6gre') {
+                if (!IPV6_REGEX.test(props.interfaceForm.endpoint)) throw new Error('Invalid endpoint for IP6GRE')
+            } else if (props.preferenceForm.linkType === 'direct') {
+                if (!IPV4_REGEX.test(props.interfaceForm.endpoint) && !IPV6_REGEX.test(props.interfaceForm.endpoint)) {
+                    throw new Error('Invalid endpoint for Direct')
                 }
             } else {
-                const url = new URL(`https://${props.interfaceForm.endpoint}`)
-                props.interfaceForm.endpoint = url.host
+                const parsed = parseHostPortEndpoint(props.interfaceForm.endpoint)
+                if (!parsed) throw new Error('Invalid endpoint')
+                props.interfaceForm.endpoint = parsed
             }
         } else {
-            if (props.preferenceForm.linkType !== 'wireguard' && props.preferenceForm.linkType !== 'direct') throw new Error('Invalid endpoint')
+            if (props.preferenceForm.linkType !== 'wireguard' && props.preferenceForm.linkType !== 'direct') {
+                throw new Error('Invalid endpoint')
+            }
             props.interfaceForm.endpoint = ''
         }
 
     } catch /*(error)*/ {
         showError(t('pages.peering.step2'), t('pages.peering.inputValid'))
-        // console.error(error)
         return
     }
 

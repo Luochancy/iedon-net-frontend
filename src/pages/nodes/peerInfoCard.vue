@@ -14,9 +14,9 @@ See the LICENSE file in the project root for details.
 -->
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { onMounted, onUnmounted, nextTick, ref } from 'vue'
+import { onMounted, onUnmounted, nextTick, ref, watch } from 'vue'
 import { RouterInfoResponse, RouterMetadata } from '../../common/packetHandler'
-import { siteConfig, themeName, showSnackbar } from '../../common/helper'
+import { siteConfig, showSnackbar } from '../../common/helper'
 import { parseI18nContent } from '../../common/i18nContent'
 
 // @ts-ignore
@@ -24,7 +24,7 @@ import markdown_it from 'markdown-it'
 // @ts-ignore
 import mila from 'markdown-it-link-attributes'
 
-const md = new markdown_it().use(mila, { attrs: { target: "_blank" } })
+const md = new markdown_it({ html: false }).use(mila, { attrs: { target: "_blank", rel: "noopener noreferrer" } })
 
 const props = defineProps<{
     router: RouterMetadata,
@@ -70,10 +70,22 @@ const cleanupCodeListeners = () => {
     codeClickHandlers.clear()
 }
 
-onMounted(() => {
+const rebindCodeListeners = () => {
+    cleanupCodeListeners()
     nextTick(() => {
         setupCodeListeners()
     })
+}
+
+watch(
+    [locale, () => props.router.description, () => props.routerInfo?.info],
+    () => {
+        rebindCodeListeners()
+    }
+)
+
+onMounted(() => {
+    rebindCodeListeners()
 })
 
 onUnmounted(() => {
@@ -87,7 +99,7 @@ onUnmounted(() => {
         <h3 class="text-subtitle-1 font-weight-medium mb-3">{{ t('pages.peering.step2Introduction') }}</h3>
 
         <div class="d-flex flex-wrap ga-3 mb-2">
-            <v-chip v-if="props.router.ipv4" variant="tonal" rounded="lg" size="small" @click="copyToClipboard(siteConfig.netAsn)" class="cursor-pointer">
+            <v-chip v-if="siteConfig.netAsn" variant="tonal" rounded="lg" size="small" @click="copyToClipboard(siteConfig.netAsn)" class="cursor-pointer">
                 ASN <code class="ml-1">{{ siteConfig.netAsn }}</code>
             </v-chip>
             <v-chip v-if="props.router.ipv4" variant="tonal" rounded="lg" size="small" @click="copyToClipboard(props.router.ipv4)" class="cursor-pointer">
@@ -105,7 +117,7 @@ onUnmounted(() => {
         <p class="text-caption text-medium-emphasis mb-2">{{ t('pages.peering.v4v6force') }}</p>
 
         <div v-if="props.router.description" class="desc text-body-2" v-html="md.render(parseI18nContent(props.router.description, locale))"></div>
-        <div v-else-if="props.routerInfo?.info" class="desc text-body-2" v-html="md.render(props.routerInfo.info)"></div>
+        <div v-if="props.routerInfo?.info" class="desc text-body-2 mt-2" v-html="md.render(props.routerInfo.info)"></div>
         </v-card-text>
     </v-card>
 

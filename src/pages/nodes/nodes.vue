@@ -43,7 +43,8 @@ const router = useRouter()
 const md = new markdown_it()
 md.use(mila, {
     attrs: {
-        target: "_blank"
+        target: "_blank",
+        rel: "noopener noreferrer"
     },
 })
 
@@ -458,7 +459,7 @@ const goToNodeHealth = (uuid: string) => {
                 <!-- Description Section -->
                 <div v-if="r.description" class="description-section">
                     <v-divider class="description-divider" />
-                    <div class="description-content" v-html="md.render(parseI18nContent(r.description, locale))"></div>
+                    <div class="description-content" @click.stop v-html="md.render(parseI18nContent(r.description, locale))"></div>
                 </div>
                 </div>
             </TransitionGroup>

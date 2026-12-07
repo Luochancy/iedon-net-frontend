@@ -20,7 +20,7 @@ const route = useRoute()
 const t = useI18n().t
 
 const routerUuid = route.params.routerUuid as string
-const protocolName = decodeURIComponent(route.params.protocolName as string)
+const protocolName = route.params.protocolName as string
 
 // State
 const loading = ref(true)
@@ -241,8 +241,8 @@ onMounted(async () => {
         <!-- Channel Cards -->
         <v-card v-for="ch in channels" :key="ch.name" rounded="xl" elevation="0" border class="mb-4">
           <v-card-title class="d-flex align-center ga-2 pa-4 pb-0">
-            <v-icon :color="ch.state === 'up' ? 'success' : 'error'">
-              {{ ch.state === 'up' ? 'mdi-check-circle' : 'mdi-close-circle' }}
+            <v-icon :color="ch.state?.toLowerCase() === 'up' ? 'success' : 'error'">
+              {{ ch.state?.toLowerCase() === 'up' ? 'mdi-check-circle' : 'mdi-close-circle' }}
             </v-icon>
             <span class="text-body-1 font-weight-medium">Channel {{ ch.name }}</span>
             <v-chip :color="ch.stateColor" size="x-small" variant="tonal" class="font-weight-medium ml-2">

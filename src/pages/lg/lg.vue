@@ -11,7 +11,7 @@ See LICENSE in the project root.
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { registerPageTitle, showSnackbar } from '../../common/helper'
+import { IPV4_REGEX, IPV6_REGEX, loggedIn, registerPageTitle, showSnackbar } from '../../common/helper'
 import { makeRequest } from '../../common/packetHandler'
 
 const t = useI18n().t
@@ -80,7 +80,7 @@ const selectedRouterProtocols = computed<BgpProtocol[]>(() => {
     return routerData.value.find(r => r.routerUuid === selectedRouterUuid.value)?.protocols || []
 })
 const hasLgData = computed(() => selectedRouterProtocols.value.length > 0)
-const hasAuth = computed(() => !!localStorage.getItem('token'))
+const hasAuth = computed(() => loggedIn.value)
 const toolPlaceholder = computed(() =>
     toolOptions.find(o => o.value === toolType.value)?.placeholder || ''
 )
@@ -98,13 +98,13 @@ const selectedToolOption = computed(() =>
     toolOptions.find(o => o.value === toolType.value)
 )
 
-const protocolHeaders = [
+const protocolHeaders = computed(() => [
     { title: t('pages.lg.name'), key: 'name', sortable: true },
     { title: t('pages.lg.protocol'), key: 'proto', sortable: true },
     { title: t('pages.lg.state'), key: 'state', sortable: true },
     { title: t('pages.lg.since'), key: 'since', sortable: true },
     { title: t('pages.lg.info'), key: 'info', sortable: false },
-]
+])
 
 const routeHeaders = [
     { title: 'Prefix', key: 'prefix', sortable: true },
@@ -150,6 +150,8 @@ const fetchProtocols = async () => {
     }
 }
 
+let toolRequestSeq = 0
+
 const runTool = async () => {
     if (!selectedRouterUuid.value || !toolTarget.value.trim()) return
     if (!hasAuth.value) {
@@ -157,24 +159,26 @@ const runTool = async () => {
         return
     }
 
-    // Basic IP validation
+    // Strict IP validation (rejects out-of-range IPv4 octets and malformed IPv6)
     const target = toolTarget.value.trim()
-    const ipRegex = /^([0-9]{1,3}\.){3}[0-9]{1,3}$|^([0-9a-fA-F:]+)$/
-    if (!ipRegex.test(target)) {
+    const isIpv4 = IPV4_REGEX.test(target)
+    const isIpv6 = IPV6_REGEX.test(target)
+    if (!isIpv4 && !isIpv6) {
         toolError.value = 'Invalid IP address format'
         return
     }
 
-    // DN42 address validation for ping/traceroute
+    // DN42 address validation for ping/traceroute: 172.20.0.0/14 or fd00::/8
     if (toolType.value === 'ping' || toolType.value === 'traceroute') {
-        const isDn42Ipv4 = /^172\.(2[0-3])\.\d{1,3}\.\d{1,3}$/.test(target)
-        const isDn42Ipv6 = /^fd[0-9a-fA-F]{2}:/i.test(target)
+        const isDn42Ipv4 = isIpv4 && /^172\.2[0-3]\./.test(target)
+        const isDn42Ipv6 = isIpv6 && /^fd[0-9a-f]{2}:/i.test(target)
         if (!isDn42Ipv4 && !isDn42Ipv6) {
             toolError.value = t('pages.lg.dn42AddressRequired')
             return
         }
     }
 
+    const requestId = ++toolRequestSeq
     toolLoading.value = true
     toolError.value = ''
     toolResult.value = null
@@ -193,17 +197,21 @@ const runTool = async () => {
                 break
         }
         const resp = await makeRequest(t, endpoint)
+        if (requestId !== toolRequestSeq) return
         if (resp.success && resp.response) toolResult.value = resp.response
-        else toolError.value = 'Query failed'
+        else if (resp.status === 403) toolError.value = t('pages.lg.dn42AddressRequired')
+        else if (resp.status === 429) toolError.value = (typeof resp.response === 'string' && resp.response) || 'Rate limit exceeded. Please try again later.'
+        else toolError.value = (typeof resp.response === 'string' && resp.response) || 'Query failed'
     } catch (e: any) {
+        if (requestId !== toolRequestSeq) return
         toolError.value = e?.message || 'Query error'
     } finally {
-        toolLoading.value = false
+        if (requestId === toolRequestSeq) toolLoading.value = false
     }
 }
 
 watch(selectedRouterUuid, (nv, ov) => {
-    if (nv && nv !== ov && toolResult.value !== null) runTool()
+    if (nv && nv !== ov && activeTab.value === 'tools' && toolResult.value !== null) runTool()
 })
 
 watch(toolType, () => {
@@ -471,12 +479,12 @@ onMounted(() => {
                                                         {{ toolResult.loss_pct }}%
                                                     </div>
                                                 </v-col>
-                                                <v-col cols="6" sm="3" v-if="toolResult.avg_rtt_ms">
+                                                <v-col cols="6" sm="3" v-if="toolResult.avg_rtt_ms != null">
                                                     <div class="text-caption text-medium-emphasis">{{ t('pages.lg.traceAvgRtt') }}</div>
                                                     <div class="text-h6 font-weight-bold">{{ toolResult.avg_rtt_ms?.toFixed(2) }} ms</div>
                                                 </v-col>
                                             </v-row>
-                                            <div v-if="toolResult.min_rtt_ms" class="d-flex ga-4 mt-2">
+                                            <div v-if="toolResult.min_rtt_ms != null" class="d-flex ga-4 mt-2">
                                                 <span class="text-caption text-medium-emphasis">Min: {{ toolResult.min_rtt_ms?.toFixed(2) }} ms</span>
                                                 <span class="text-caption text-medium-emphasis">Max: {{ toolResult.max_rtt_ms?.toFixed(2) }} ms</span>
                                             </div>
@@ -502,7 +510,7 @@ onMounted(() => {
                                                     <span class="trace-hop">{{ hop.hop }}</span>
                                                     <span class="trace-ip">{{ hop.ip || '*' }}</span>
                                                     <span class="trace-rtt">
-                                                        <template v-if="hop.loss || !hop.rtt_ms">—</template>
+                                                        <template v-if="hop.loss || hop.rtt_ms == null">—</template>
                                                         <template v-else>{{ hop.rtt_ms?.toFixed(2) }} ms</template>
                                                     </span>
                                                 </div>

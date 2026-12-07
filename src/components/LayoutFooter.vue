@@ -14,9 +14,19 @@ See the LICENSE file in the project root for details.
 -->
 <script setup lang="ts">
 import { computed } from 'vue'
-import { siteConfig, themeName } from '../common/helper'
+import { siteConfig } from '../common/helper'
+// @ts-ignore
+import markdown_it from 'markdown-it'
+// @ts-ignore
+import mila from 'markdown-it-link-attributes'
+
+// Safe Markdown renderer with raw HTML disabled to prevent XSS via footerText
+const md = new markdown_it({ html: false, linkify: true }).use(mila, {
+    attrs: { target: '_blank', rel: 'noopener noreferrer' }
+})
 
 const footerText = computed(() => (siteConfig.value.footerText || '').trim())
+const renderedFooter = computed(() => footerText.value ? md.renderInline(footerText.value) : '')
 </script>
 
 <template>
@@ -24,7 +34,7 @@ const footerText = computed(() => (siteConfig.value.footerText || '').trim())
         <v-container fluid class="pa-0" style="max-width: 1200px">
             <div class="d-flex flex-column align-center ga-1">
                 <template v-if="footerText">
-                    <p class="text-body-small text-medium-emphasis text-center mb-0" style="font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace" v-html="footerText"></p>
+                    <p class="text-body-small text-medium-emphasis text-center mb-0" style="font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace" v-html="renderedFooter"></p>
                 </template>
                 <template v-else>
                     <p class="text-body-small text-medium-emphasis text-center mb-0" style="font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace">

@@ -51,7 +51,7 @@ const interfaceForm = computed(() => {
     const result = {}
     for (const key in props.interfaceForm) {
         const data: string | boolean | number = props.interfaceForm[key as keyof typeof props.interfaceForm]
-        if ((typeof data === 'string' && data !== '') || (typeof data !== 'string' && !data) || (typeof data === 'number' && data && !isNaN(data)) ) Object.assign(result, {
+        if ((typeof data === 'string' && data !== '') || typeof data === 'boolean' || (typeof data === 'number' && Number.isFinite(data) && data > 0)) Object.assign(result, {
             [key]: data
         })
     }
@@ -109,7 +109,7 @@ const getRoutingPolicyName = (value: number): string => {
                     <template v-if="typeof data === 'boolean'">
                         <v-icon v-if="data" color="success" size="small" class="mr-1">mdi-check-circle</v-icon>
                         <v-icon v-else color="error" size="small" class="mr-1">mdi-close-circle</v-icon>
-                        <span v-if="data" class="text-medium-emphasis">{{ t('common.yes') }}</span>
+                        <span class="text-medium-emphasis">{{ data ? t('common.yes') : t('common.no') }}</span>
                     </template>
                     <template v-else>
                         {{ data }}
@@ -120,8 +120,8 @@ const getRoutingPolicyName = (value: number): string => {
 
         <peer-info-card :router="props.router" :router-info="props.routerInfo" :link-type="props.preferenceForm.linkType"></peer-info-card>
         <div class="d-flex justify-center mt-6 ga-3">
-            <v-btn variant="outlined" rounded="xl" @click="props.prevStep()">{{ t('pages.peering.back') }}</v-btn>
-            <v-btn color="primary" prepend-icon="mdi-send" rounded="pill" @click="props.nextStep()">
+            <v-btn variant="outlined" rounded="xl" :disabled="props.loading" @click="props.prevStep()">{{ t('pages.peering.back') }}</v-btn>
+            <v-btn color="primary" prepend-icon="mdi-send" rounded="pill" :loading="props.loading" :disabled="props.loading" @click="props.nextStep()">
                 {{ t('pages.signIn.continue') }}
             </v-btn>
         </div>
