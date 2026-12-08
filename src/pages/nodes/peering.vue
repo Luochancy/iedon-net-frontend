@@ -18,6 +18,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { showSnackbar, ASN_MAX, ASN_MIN, isAdmin, loggedIn, registerPageTitle } from '../../common/helper'
 import { CurrentSessionMetadata, GetCurrentSessionResponse, makeRequest, RouterInfoResponse, RouterMetadata, RoutersResponse, RoutingPolicy } from '../../common/packetHandler'
+import { findRouterIxMeta, isDirectLikeLinkType } from '../../common/linkType'
 import RouterLocationAvatar from '../../components/RouterLocationAvatar.vue'
 import stepsBar from './stepsBar.vue'
 import preferenceBox from './preferenceBox.vue'
@@ -52,6 +53,14 @@ try {
 }
 
 const currentStep: Ref<'preference' | 'interface' | 'setup' | 'done'> = ref('preference')
+const stepDirection = ref<'forward' | 'backward'>('forward')
+
+const stepOrder: Record<string, number> = { preference: 1, interface: 2, setup: 3, done: 4 }
+
+const goToStep = (next: 'preference' | 'interface' | 'setup' | 'done') => {
+    stepDirection.value = (stepOrder[next] || 1) >= (stepOrder[currentStep.value] || 1) ? 'forward' : 'backward'
+    currentStep.value = next
+}
 
 const stepTitle = computed(() => {
     const titles: Record<string, string> = {
@@ -63,16 +72,15 @@ const stepTitle = computed(() => {
     return titles[currentStep.value] || ''
 })
 
-const currentStepNumber = computed(() => {
-    const map: Record<string, number> = { preference: 1, interface: 2, setup: 3, done: 4 }
-    return map[currentStep.value] || 1
-})
+const currentStepNumber = computed(() => stepOrder[currentStep.value] || 1)
 
 watch(currentStep, () => nextTick(() => window.scrollTo({ top: 0, behavior: 'smooth' })))
 
 const getDefaultMtuForLinkType = (linkType: string, info?: RouterInfoResponse | null): number => {
     if (linkType === 'wireguard') return 1420
-    if (linkType === 'direct') return info?.directLocalIps?.defaultMTU || 1500
+    if (isDirectLikeLinkType(linkType)) {
+        return info?.directLocalIps?.defaultMTU || findRouterIxMeta(node.value, linkType)?.defaultMTU || 1500
+    }
     if (linkType === 'gre') return 1476
     if (linkType === 'ip6gre') return 1456
     return 1420
@@ -154,7 +162,7 @@ closeWatchLinkTypeChange = watch(() => preferenceForm.value.linkType, (newLinkTy
     if (isPopulatingExistingSession) return
     if (newLinkType && newLinkType !== oldLinkType) {
         interfaceForm.value.mtu = getDefaultMtuForLinkType(newLinkType, routerInfo.value)
-        if (newLinkType === 'direct') {
+        if (isDirectLikeLinkType(newLinkType)) {
             interfaceForm.value.endpoint = ''
             interfaceForm.value.credential = ''
         } else if (newLinkType === 'gre' || newLinkType === 'ip6gre') {
@@ -206,7 +214,7 @@ const getRouterInfo = async () => {
                 const data = resp.response as RouterInfoResponse
                 if (data) {
                     routerInfo.value = data
-                    if (!isEditMode && preferenceForm.value.linkType === 'direct' && data.directLocalIps?.defaultMTU) {
+                    if (!isEditMode && isDirectLikeLinkType(preferenceForm.value.linkType) && data.directLocalIps?.defaultMTU) {
                         interfaceForm.value.mtu = data.directLocalIps.defaultMTU
                     }
                 }
@@ -218,7 +226,7 @@ const getRouterInfo = async () => {
             return
         }
 
-        currentStep.value = 'interface'
+        goToStep('interface')
     } catch (error) {
         console.error(error)
     } finally {
@@ -241,7 +249,7 @@ const interfaceForm = ref({
 const startPeering = async () => {
     try {
         loading.value = true
-        const isDirect = preferenceForm.value.linkType === 'direct'
+        const isDirect = isDirectLikeLinkType(preferenceForm.value.linkType)
         const isGre = preferenceForm.value.linkType === 'gre' || preferenceForm.value.linkType === 'ip6gre'
         const options = {
             action: isEditMode ? 'modify' : 'add',
@@ -266,7 +274,7 @@ const startPeering = async () => {
         if (isAdmin.value) Object.assign(options, { asn: Number(preferenceForm.value.asn) })
 
         if ((await makeRequest(t, '/session', options)).success) {
-            currentStep.value = 'done'
+            goToStep('done')
             return
         }
 
@@ -335,13 +343,25 @@ const loadExistingSession = async () => {
 
 <template>
     <section class="peering-page">
-        <div class="page-header" v-if="node">
-            <router-location-avatar :router="node" class="mr-3"></router-location-avatar>
-            <span class="page-title">{{ node?.name }}</span>
-            <span v-if="isEditMode" class="edit-badge">
-                {{ t('pages.manage.session.edit') }}
-            </span>
+        <div class="peering-top-bar" v-if="node">
+            <v-btn variant="tonal" rounded="pill" size="small" prepend-icon="mdi-arrow-left" @click="router.back()">
+                {{ t('pages.peering.backTop') }}
+            </v-btn>
         </div>
+
+        <div class="page-header" v-if="node">
+            <router-location-avatar :router="node" size="large" class="mr-3" />
+            <div class="d-flex align-center flex-wrap ga-2 justify-center">
+                <h1 class="page-title">{{ node?.name }}</h1>
+                <v-chip v-if="isEditMode" size="small" color="warning" variant="tonal" rounded="pill">
+                    {{ t('pages.manage.session.edit') }}
+                </v-chip>
+                <v-chip v-else-if="node.autoPeering" size="small" color="success" variant="tonal" rounded="pill" prepend-icon="mdi-lightning-bolt">
+                    {{ t('pages.nodes.statusOpen') }}
+                </v-chip>
+            </div>
+        </div>
+
         <div id="peering" v-if="node" class="peering-container">
             <div class="steps-container">
                 <steps-bar class="steps" :step="currentStep" :loading="loading"></steps-bar>
@@ -349,14 +369,14 @@ const loadExistingSession = async () => {
 
             <!-- Step title -->
             <div class="step-title">
-                <span class="section-label">
-                    STEP {{ currentStepNumber }} &middot; {{ stepTitle }}
-                </span>
+                <v-chip size="small" variant="tonal" color="primary" rounded="pill" class="font-weight-semibold">
+                    {{ t('pages.peering.stepPrefix') }} {{ currentStepNumber }} · {{ stepTitle }}
+                </v-chip>
             </div>
 
             <!-- Step content card -->
             <div class="step-content-card">
-                <Transition name="step-slide" mode="out-in">
+                <Transition :name="stepDirection === 'forward' ? 'step-forward' : 'step-backward'" mode="out-in">
                     <section v-if="currentStep === 'preference'" key="preference" class="step-box preference">
                         <preference-box :router="node" :preference-form="preferenceForm" :nextStep="getRouterInfo"
                             :is-edit-mode="isEditMode" :existing-session="existingSession"
@@ -364,32 +384,34 @@ const loadExistingSession = async () => {
                     </section>
                     <section v-else-if="currentStep === 'interface'" key="interface" class="step-box interface">
                         <interface-box :router="node" :router-info="routerInfo" :preference-form="preferenceForm"
-                            :interface-form="interfaceForm" :nextStep="() => { currentStep = 'setup' }"
-                            :prevStep="() => { currentStep = 'preference' }"></interface-box>
+                            :interface-form="interfaceForm" :nextStep="() => goToStep('setup')"
+                            :prevStep="() => goToStep('preference')"></interface-box>
                     </section>
                     <section v-else-if="currentStep === 'setup'" key="setup" class="step-box setup">
                         <setup-box :preference-form="preferenceForm" :loading="loading" :router="node"
                             :router-info="routerInfo" :interface-form="interfaceForm" :nextStep="startPeering"
-                            :prevStep="() => { currentStep = 'interface' }"></setup-box>
+                            :prevStep="() => goToStep('interface')"></setup-box>
                     </section>
                     <section v-else-if="currentStep === 'done'" key="done" class="step-box done">
                         <done-box :router="node"></done-box>
                     </section>
                 </Transition>
-                <v-overlay :model-value="loading" contained class="align-center justify-center" style="border-radius: 16px; z-index: 999;">
-                    <v-progress-linear indeterminate color="primary" rounded height="4" style="width: 200px" />
-                    <div class="text-body-2 text-medium-emphasis mt-3">{{ t("pages.signIn.pleaseWait") }}</div>
+                <v-overlay :model-value="loading" contained class="align-center justify-center peering-loading-overlay">
+                    <div class="d-flex flex-column align-center ga-3 pa-6 rounded-xl loading-pill">
+                        <v-progress-circular indeterminate color="primary" size="36" width="3" />
+                        <div class="text-body-2 font-weight-medium">{{ t("pages.signIn.pleaseWait") }}</div>
+                    </div>
                 </v-overlay>
             </div>
         </div>
 
         <v-dialog v-model="showErrorDialog" max-width="400">
-            <v-card rounded="xl" class="pa-2">
-                <v-card-title class="text-h6">{{ errorDialogTitle }}</v-card-title>
-                <v-card-text>{{ errorDialogContent }}</v-card-text>
-                <v-card-actions>
+            <v-card rounded="xl" color="surface-container-low" class="pa-2">
+                <v-card-title class="text-h6 pt-4 px-5">{{ errorDialogTitle }}</v-card-title>
+                <v-card-text class="px-5 text-body-2 text-medium-emphasis">{{ errorDialogContent }}</v-card-text>
+                <v-card-actions class="px-5 pb-4">
                     <v-spacer />
-                    <v-btn color="primary" @click="showErrorDialog = false" rounded="xl">{{ t('common.ok') }}</v-btn>
+                    <v-btn color="primary" variant="flat" rounded="pill" class="px-5" @click="showErrorDialog = false">{{ t('common.ok') }}</v-btn>
                 </v-card-actions>
             </v-card>
         </v-dialog>
@@ -400,76 +422,62 @@ const loadExistingSession = async () => {
 .peering-page {
     max-width: 1200px;
     margin: 0 auto;
-    padding: 24px 16px;
+    padding: 20px 16px 48px;
 }
 
-/* ============================================================
-   Page Header
-   ============================================================ */
+.peering-top-bar {
+    max-width: 760px;
+    margin: 0 auto 8px;
+}
+
 .page-header {
     text-align: center;
-    margin: 16px auto 32px;
+    margin: 8px auto 24px;
     display: flex;
     justify-content: center;
     align-items: center;
+    flex-wrap: wrap;
 }
 
 .page-title {
-    font-size: 24px;
-    font-weight: 600;
-    letter-spacing: 0.25px;
+    margin: 0;
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
     color: rgb(var(--v-theme-on-surface));
 }
 
-.edit-badge {
-    font-size: 12px;
-    color: rgb(var(--v-theme-on-surface-variant));
-    margin-left: 10px;
-    font-weight: 400;
-}
-
-/* ============================================================
-   Page Body
-   ============================================================ */
 #peering {
-    margin-bottom: 60px;
+    margin-bottom: 40px;
     min-height: 300px;
 }
 
 .steps-container {
-    max-width: 800px;
+    max-width: 760px;
     margin: 0 auto;
-    padding: 24px 16px 12px;
+    padding: 0 0 18px;
 }
 
-/* ============================================================
-   Step Title
-   ============================================================ */
 .step-title {
     text-align: center;
-    margin-bottom: 20px;
+    margin-bottom: 18px;
 }
 
-.step-title .section-label {
-    font-size: 11px;
-    font-weight: 600;
-    color: rgb(var(--v-theme-on-surface-variant));
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-}
-
-/* ============================================================
-   Step Content Card
-   ============================================================ */
 .step-content-card {
-    max-width: 700px;
+    max-width: 760px;
     margin: 0 auto;
     position: relative;
     isolation: isolate;
     background: rgb(var(--v-theme-surface-container-low));
-    border: 1px solid rgba(var(--v-border-color), 0.12);
-    border-radius: 16px;
-    padding: 32px 24px;
+    border: 1px solid rgba(var(--v-theme-outline-variant), 0.48);
+    border-radius: 24px;
+    padding: 28px;
+    overflow: hidden;
+}
+
+.loading-pill {
+    background-color: rgb(var(--v-theme-surface-container-low));
+    border: 1px solid rgba(var(--v-theme-outline-variant), 0.5);
 }
 
 .step-content-card .step-box.setup {
@@ -480,30 +488,34 @@ const loadExistingSession = async () => {
     max-width: 100%;
 }
 
-/* ============================================================
-   Step Transition (MD3 standard easing)
-   ============================================================ */
-.step-slide-enter-active {
-    transition: opacity 0.3s cubic-bezier(0.0, 0, 0.2, 1), transform 0.35s cubic-bezier(0.0, 0, 0.2, 1);
+/* Direction-aware MD3 Shared Axis X transitions */
+.step-forward-enter-active,
+.step-backward-enter-active {
+    transition: opacity 0.26s var(--md-easing-emphasized-decel),
+                transform 0.28s var(--md-easing-emphasized-decel);
 }
-
-.step-slide-leave-active {
-    transition: opacity 0.2s cubic-bezier(0.4, 0, 1, 1), transform 0.25s cubic-bezier(0.4, 0, 1, 1);
+.step-forward-leave-active,
+.step-backward-leave-active {
+    transition: opacity 0.16s var(--md-easing-emphasized-accel),
+                transform 0.16s var(--md-easing-emphasized-accel);
 }
-
-.step-slide-enter-from {
+.step-forward-enter-from {
     opacity: 0;
-    transform: translateY(12px);
+    transform: translateX(22px);
 }
-
-.step-slide-leave-to {
+.step-forward-leave-to {
     opacity: 0;
-    transform: translateY(-8px);
+    transform: translateX(-16px);
+}
+.step-backward-enter-from {
+    opacity: 0;
+    transform: translateX(-22px);
+}
+.step-backward-leave-to {
+    opacity: 0;
+    transform: translateX(16px);
 }
 
-/* ============================================================
-   Responsive
-   ============================================================ */
 @media (max-width: 768px) {
     .step-content-card {
         padding: 20px 16px;

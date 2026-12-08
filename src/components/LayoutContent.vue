@@ -50,25 +50,39 @@ watch(() => route.path, () => {
     padding-right: 16px;
 }
 
-/* Full-bleed pages */
+/* Full-bleed pages that manage their own inner max-width container */
 .page-inner:has(.landing-page),
 .page-inner:has(.nodes-page),
+.page-inner:has(.health-page),
+.page-inner:has(.lg-page),
+.page-inner:has(.lg-detail-page),
 .page-inner:has(.posts-page),
-.page-inner:has(#manage-page),
-.page-inner:has(#signin) {
+.page-inner:has(.manage-page),
+.page-inner:has(.manage-shell),
+.page-inner:has(.signin-page),
+.page-inner:has(.admin-nodes-page),
+.page-inner:has(.admin-node-detail-page),
+.page-inner:has(.metrics-page) {
     max-width: 100% !important;
     padding-left: 0;
     padding-right: 0;
 }
 
-/* Page transitions - minimal crossfade only */
-.page-transition-enter-active,
-.page-transition-leave-active {
-    transition: opacity 0.15s ease;
+/* MD3 Emphasized fade-through page transition */
+.page-transition-enter-active {
+    transition: opacity var(--md-duration-medium, 260ms) var(--md-easing-emphasized-decel, cubic-bezier(0.05, 0.7, 0.1, 1)),
+                transform var(--md-duration-medium, 260ms) var(--md-easing-emphasized-decel, cubic-bezier(0.05, 0.7, 0.1, 1));
 }
-
-.page-transition-enter-from,
+.page-transition-leave-active {
+    transition: opacity 140ms var(--md-easing-emphasized-accel, cubic-bezier(0.3, 0, 0.8, 0.15)),
+                transform 140ms var(--md-easing-emphasized-accel, cubic-bezier(0.3, 0, 0.8, 0.15));
+}
+.page-transition-enter-from {
+    opacity: 0;
+    transform: translateY(10px);
+}
 .page-transition-leave-to {
     opacity: 0;
+    transform: translateY(-4px);
 }
 </style>

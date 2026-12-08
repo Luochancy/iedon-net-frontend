@@ -16,38 +16,39 @@ See the LICENSE file in the project root for details.
     <div class="landing-page">
         <!-- Hero Section -->
         <section class="hero-section">
-            <v-container style="max-width: 1200px">
-                <div class="d-flex flex-column align-center text-center py-8 py-md-16 ga-4 ga-md-6">
-                    <!-- ASN Badge -->
+            <v-container style="max-width: 1120px">
+                <div class="d-flex flex-column align-center text-center py-10 py-md-16 ga-5">
+                    <!-- ASN Assist Chip -->
                     <v-chip
                         v-if="siteConfig?.netAsn"
                         color="primary"
                         variant="tonal"
                         size="large"
-                        rounded="xl"
+                        rounded="pill"
                         prepend-icon="mdi-lan-connect"
-                        class="text-overline font-weight-bold"
+                        class="asn-chip font-mono font-weight-semibold px-5"
                     >
                         AS{{ siteConfig.netAsn }}
                     </v-chip>
 
-                    <!-- Title -->
-                    <h1 class="text-h4 text-sm-h3 text-md-h1 font-weight-bold" style="line-height: 1.15; max-width: 800px; word-break: break-word; color: rgb(var(--v-theme-on-surface))">
+                    <!-- Display Title -->
+                    <h1 class="hero-title text-h3 text-sm-h2 text-md-h1 font-weight-bold">
                         {{ siteConfig?.netName }}
                     </h1>
 
                     <!-- Subtitle -->
-                    <p class="text-h6 text-md-h5 font-weight-regular text-medium-emphasis" style="max-width: 640px; line-height: 1.6">
+                    <p class="hero-subtitle text-body-1 text-md-h6 font-weight-regular text-medium-emphasis">
                         {{ siteInfo.landingSubtitle }}
                     </p>
 
-                    <!-- CTA -->
-                    <div class="d-flex ga-4 mt-4 flex-wrap justify-center">
+                    <!-- MD3 Primary CTA -->
+                    <div class="d-flex mt-2 justify-center">
                         <v-btn
                             color="primary"
+                            variant="flat"
                             size="x-large"
                             rounded="pill"
-                            elevation="2"
+                            class="px-8"
                             @click="startPeering"
                         >
                             <v-icon start>mdi-lightning-bolt</v-icon>
@@ -58,26 +59,47 @@ See the LICENSE file in the project root for details.
             </v-container>
         </section>
 
-        <!-- Statistics Section -->
-        <section>
-            <v-container style="max-width: 1200px" class="py-8 py-md-12">
-                <v-row dense>
+        <!-- MD3 Tonal Metric Cards -->
+        <section class="stats-section">
+            <v-container style="max-width: 1120px" class="pt-4 pb-12 pt-md-8 pb-md-16">
+                <v-row>
                     <v-col cols="12" md="4">
-                        <v-card rounded="xl" elevation="0" class="pa-6 text-center" color="surface-container-low" border>
-                            <div class="text-h3 font-weight-bold text-primary mb-2">{{ totalRouters }}</div>
-                            <div class="text-body-1 text-medium-emphasis">{{ t('pages.nodes.totalRouters') }}</div>
+                        <v-card rounded="xl" elevation="0" color="surface-container-low" class="stat-card pa-6">
+                            <div class="d-flex align-center ga-4">
+                                <div class="stat-icon stat-icon--primary">
+                                    <v-icon size="26">mdi-server-network</v-icon>
+                                </div>
+                                <div>
+                                    <div class="stat-number text-h3 font-weight-bold font-mono">{{ totalRouters }}</div>
+                                    <div class="text-body-2 text-medium-emphasis mt-1">{{ t('pages.nodes.totalRouters') }}</div>
+                                </div>
+                            </div>
                         </v-card>
                     </v-col>
                     <v-col cols="12" md="4">
-                        <v-card rounded="xl" elevation="0" class="pa-6 text-center" color="surface-container-low" border>
-                            <div class="text-h3 font-weight-bold text-primary mb-2">{{ availableForAuto }}</div>
-                            <div class="text-body-1 text-medium-emphasis">{{ t('pages.nodes.availableForAuto') }}</div>
+                        <v-card rounded="xl" elevation="0" color="surface-container-low" class="stat-card pa-6">
+                            <div class="d-flex align-center ga-4">
+                                <div class="stat-icon stat-icon--success">
+                                    <v-icon size="26">mdi-flash-outline</v-icon>
+                                </div>
+                                <div>
+                                    <div class="stat-number text-h3 font-weight-bold font-mono">{{ availableForAuto }}</div>
+                                    <div class="text-body-2 text-medium-emphasis mt-1">{{ t('pages.nodes.availableForAuto') }}</div>
+                                </div>
+                            </div>
                         </v-card>
                     </v-col>
                     <v-col cols="12" md="4">
-                        <v-card rounded="xl" elevation="0" class="pa-6 text-center" color="surface-container-low" border>
-                            <div class="text-h3 font-weight-bold text-primary mb-2">{{ totalSessions }}</div>
-                            <div class="text-body-1 text-medium-emphasis">{{ t('pages.nodes.totalSessions') }}</div>
+                        <v-card rounded="xl" elevation="0" color="surface-container-low" class="stat-card pa-6">
+                            <div class="d-flex align-center ga-4">
+                                <div class="stat-icon stat-icon--tertiary">
+                                    <v-icon size="26">mdi-transit-connection-variant</v-icon>
+                                </div>
+                                <div>
+                                    <div class="stat-number text-h3 font-weight-bold font-mono">{{ totalSessions }}</div>
+                                    <div class="text-body-2 text-medium-emphasis mt-1">{{ t('pages.nodes.totalSessions') }}</div>
+                                </div>
+                            </div>
                         </v-card>
                     </v-col>
                 </v-row>
@@ -128,4 +150,69 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.landing-page {
+    position: relative;
+    overflow-x: clip;
+}
+
+.hero-section {
+    padding-top: 16px;
+}
+
+.asn-chip {
+    letter-spacing: 0.04em;
+}
+
+.hero-title {
+    line-height: 1.12 !important;
+    letter-spacing: -0.025em !important;
+    max-width: 820px;
+    word-break: break-word;
+    color: rgb(var(--v-theme-on-surface));
+}
+
+.hero-subtitle {
+    max-width: 620px;
+    line-height: 1.65;
+}
+
+.stat-card {
+    border: 1px solid rgba(var(--v-theme-outline-variant), 0.35);
+    transition: background-color 0.2s cubic-bezier(0.2, 0, 0, 1), border-color 0.2s ease;
+}
+
+.stat-card:hover {
+    background-color: rgb(var(--v-theme-surface-container)) !important;
+    border-color: rgba(var(--v-theme-outline-variant), 0.65);
+}
+
+.stat-icon {
+    width: 56px;
+    height: 56px;
+    border-radius: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.stat-icon--primary {
+    background-color: rgb(var(--v-theme-primary-container));
+    color: rgb(var(--v-theme-on-primary-container));
+}
+
+.stat-icon--success {
+    background-color: rgb(var(--v-theme-success-container));
+    color: rgb(var(--v-theme-on-success-container));
+}
+
+.stat-icon--tertiary {
+    background-color: rgb(var(--v-theme-tertiary-container));
+    color: rgb(var(--v-theme-on-tertiary-container));
+}
+
+.stat-number {
+    color: rgb(var(--v-theme-on-surface));
+    line-height: 1.1;
+}
 </style>

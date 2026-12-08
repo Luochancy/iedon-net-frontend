@@ -16,6 +16,7 @@ See the LICENSE file in the project root for details.
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterInfoResponse, RouterMetadata, RoutingPolicy } from '../../common/packetHandler'
+import { getLinkTypeDisplayLabel } from '../../common/linkType'
 import PeerInfoCard from './peerInfoCard.vue'
 
 const t = useI18n().t
@@ -85,7 +86,7 @@ const getRoutingPolicyName = (value: number): string => {
                 <span class="kv-key">{{ t(`pages.peering.${String(key)}`) }}</span>
                 <span class="kv-value">
                     <template v-if="key === 'linkType'">
-                        {{ t(`pages.peering.${String(data)}`) }}
+                        {{ getLinkTypeDisplayLabel(t, String(data), props.router, props.routerInfo) }}
                     </template>
                     <template v-else-if="key === 'bgpExtensions' && Array.isArray(data)">
                         <v-chip v-for="item in data" :key="item" size="small" rounded="lg" variant="tonal" color="primary" class="mr-1">{{ t(`pages.peering.${String(item)}`) }}</v-chip>
@@ -120,8 +121,8 @@ const getRoutingPolicyName = (value: number): string => {
 
         <peer-info-card :router="props.router" :router-info="props.routerInfo" :link-type="props.preferenceForm.linkType"></peer-info-card>
         <div class="d-flex justify-center mt-6 ga-3">
-            <v-btn variant="outlined" rounded="xl" :disabled="props.loading" @click="props.prevStep()">{{ t('pages.peering.back') }}</v-btn>
-            <v-btn color="primary" prepend-icon="mdi-send" rounded="pill" :loading="props.loading" :disabled="props.loading" @click="props.nextStep()">
+            <v-btn variant="tonal" rounded="pill" prepend-icon="mdi-arrow-left" class="px-6" :disabled="props.loading" @click="props.prevStep()">{{ t('pages.peering.back') }}</v-btn>
+            <v-btn color="primary" variant="flat" prepend-icon="mdi-send" rounded="pill" class="px-7" :loading="props.loading" :disabled="props.loading" @click="props.nextStep()">
                 {{ t('pages.signIn.continue') }}
             </v-btn>
         </div>

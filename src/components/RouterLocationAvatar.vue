@@ -13,76 +13,126 @@ See the LICENSE file in the project root for details.
 *******************************************************************
 -->
 <script setup lang="ts">
+import { computed } from 'vue'
 import { iso31661Alpha2ToNumeric } from 'iso-3166'
 import { RouterMetadata } from '../common/packetHandler'
 import config from "../config"
 
-const props = defineProps<{
-    router?: RouterMetadata,
-    hidePeeringDot?: boolean,
+const props = withDefaults(defineProps<{
+    router?: RouterMetadata
+    hidePeeringDot?: boolean
     color?: string
-}>()
+    size?: 'small' | 'default' | 'large'
+}>(), {
+    size: 'default',
+})
+
+const locationCode = computed(() => (props.router?.location || '').trim().toUpperCase())
+const hasFlag = computed(() =>
+    Boolean(locationCode.value) && iso31661Alpha2ToNumeric[locationCode.value] !== undefined
+)
+const flagSrc = computed(() => `${config.root}flags/${locationCode.value.toLowerCase()}.svg`)
+const fallbackCode = computed(() => {
+    const code = locationCode.value
+    return code.length > 3 ? code.substring(0, 3) : code
+})
+const showDot = computed(() =>
+    !props.hidePeeringDot && props.color !== undefined && props.color !== null && props.color !== ''
+)
 </script>
 
 <template>
-    <div class="router-avatar-wrapper md3-avatar">
-        <template v-if="!hidePeeringDot">
-            <v-badge v-if="router" :model-value="props.color !== undefined && props.color !== null && props.color !== ''" :color="props.color" dot floating offset-x="-2" offset-y="-2">
-                <v-avatar size="40" rounded="lg" class="flag-avatar">
-                <img v-if="iso31661Alpha2ToNumeric[router.location] !== undefined" :src="`${config.root}flags/${router.location.toLowerCase()}.svg`" width="40" class="country-flag" />
-                <div class="text-box" v-else-if="router.location">
-                    <div class="text-wrapper">
-                        <span class="text-avatar">{{ router.location.length > 3 ? router.location.substring(0, 3) : router.location }}</span>
-                    </div>
-                </div>
-                </v-avatar>
-            </v-badge>
-        </template>
-        <template v-else-if="router">
-            <v-avatar size="40" rounded="lg" class="flag-avatar">
-            <img v-if="iso31661Alpha2ToNumeric[router.location] !== undefined" :src="`${config.root}flags/${router.location.toLowerCase()}.svg`" width="40" class="country-flag" />
-                <div class="text-box" v-else-if="router.location">
-                    <div class="text-wrapper">
-                        <span class="text-avatar">{{ router.location.length > 3 ? router.location.substring(0, 3) : router.location }}</span>
-                    </div>
-                </div>
-            </v-avatar>
-        </template>
+    <div v-if="router" class="router-avatar-wrapper md3-avatar" :class="`router-avatar--${props.size}`">
+        <v-badge
+            v-if="showDot"
+            :model-value="true"
+            :color="props.color"
+            dot
+            floating
+            offset-x="1"
+            offset-y="1"
+        >
+            <div class="flag-frame" :class="`flag-frame--${props.size}`">
+                <img v-if="hasFlag" :src="flagSrc" :alt="locationCode" class="country-flag" loading="lazy" />
+                <div v-else class="text-badge font-mono">{{ fallbackCode || '—' }}</div>
+            </div>
+        </v-badge>
+        <div v-else class="flag-frame" :class="`flag-frame--${props.size}`">
+            <img v-if="hasFlag" :src="flagSrc" :alt="locationCode" class="country-flag" loading="lazy" />
+            <div v-else class="text-badge font-mono">{{ fallbackCode || '—' }}</div>
+        </div>
     </div>
 </template>
 
 <style scoped>
 .router-avatar-wrapper {
-    display: inline-block;
+    display: inline-flex;
+    align-items: center;
     vertical-align: middle;
+    flex-shrink: 0;
 }
-.flag-avatar {
+
+/* public/flags/*.svg draw a 3:2 flag centered vertically inside a 512x512 viewBox
+   (y: 88.275..423.724 -> 512:335.45 = 1.526:1). Matching this exact aspect ratio
+   with object-fit: cover eliminates all top/bottom transparent letterbox bars. */
+.flag-frame {
+    position: relative;
     overflow: hidden;
-    border: 1px solid rgba(var(--v-border-color), 0.12);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background-color: rgb(var(--v-theme-surface-container-high));
+    border: 1px solid rgba(var(--v-theme-outline), 0.24);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    flex-shrink: 0;
+    transition: transform 0.2s var(--md-easing-emphasized), border-color 0.2s ease;
 }
+
+.flag-frame--small {
+    width: 36px;
+    height: 24px;
+    border-radius: 6px;
+}
+
+.flag-frame--default {
+    width: 44px;
+    height: 29px;
+    border-radius: 8px;
+}
+
+.flag-frame--large {
+    width: 54px;
+    height: 36px;
+    border-radius: 10px;
+}
+
 .country-flag {
     width: 100%;
     height: 100%;
     object-fit: cover;
-    vertical-align: middle;
+    object-position: center;
+    transform: scale(1.03);
+    display: block;
 }
-.text-box {
-    height: 40px;
-    width: 40px;
+
+.text-badge {
+    width: 100%;
+    height: 100%;
     display: flex;
     align-items: center;
     justify-content: center;
-    line-height: normal;
+    background-color: rgb(var(--v-theme-primary-container));
+    color: rgb(var(--v-theme-on-primary-container));
+    font-weight: 700;
+    font-size: 12px;
+    letter-spacing: 0.04em;
 }
-.text-wrapper {
-    border-radius: 8px;
-    background-color: rgb(var(--v-theme-primary));
-    padding: 4px 6px;
-    vertical-align: middle;
+
+.flag-frame--small .text-badge {
+    font-size: 10px;
 }
-.text-avatar {
-    font-weight: 500;
-    font-size: 13px;
-    color: rgb(var(--v-theme-on-primary));
+
+.flag-frame--large .text-badge {
+    font-size: 14px;
 }
 </style>

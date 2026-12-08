@@ -16,8 +16,9 @@ See the LICENSE file in the project root for details.
 import { useI18n } from 'vue-i18n'
 import { IPV4_REGEX, IPV6_REGEX } from '../../common/helper'
 import { RouterInfoResponse, RouterMetadata } from '../../common/packetHandler'
+import { isDirectLikeLinkType } from '../../common/linkType'
 import PeerInfoCard from './peerInfoCard.vue'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 const HOSTNAME_REGEX = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/
 const IPV6_LINK_LOCAL_PREFIX_RE = /^fe[89ab][0-9a-f]:/i
@@ -61,7 +62,8 @@ const props = defineProps<{
     router: RouterMetadata,
     nextStep: Function,
     prevStep: Function,
-    routerInfo: RouterInfoResponse | null, preferenceForm: {
+    routerInfo: RouterInfoResponse | null,
+    preferenceForm: {
         linkType: string,
         bgpExtensions: ("mp-bgp" | "extended-nexthop")[],
         routingPolicy: number
@@ -79,7 +81,17 @@ const props = defineProps<{
     }
 }>()
 
-const t = useI18n().t
+const { t } = useI18n()
+
+const isDirectLike = computed(() => isDirectLikeLinkType(props.preferenceForm.linkType))
+const isGre = computed(() => props.preferenceForm.linkType === 'gre' || props.preferenceForm.linkType === 'ip6gre')
+
+const mtuPresets = computed(() => {
+    const set = new Set<number>([1420, 1456, 1476, 1500])
+    const def = props.routerInfo?.directLocalIps?.defaultMTU
+    if (def && def >= 1280 && def <= 9999) set.add(def)
+    return Array.from(set).sort((a, b) => a - b)
+})
 
 const checkAndContinue = () => {
     props.interfaceForm.ipv4 = props.interfaceForm.useIpv4 ? props.interfaceForm.ipv4.trim() : ''
@@ -88,10 +100,10 @@ const checkAndContinue = () => {
     props.interfaceForm.endpoint = props.interfaceForm.endpoint.trim()
     props.interfaceForm.credential = props.interfaceForm.credential.trim()
 
-    if (props.preferenceForm.linkType === 'direct') {
+    if (isDirectLike.value) {
         props.interfaceForm.endpoint = ''
         props.interfaceForm.credential = ''
-    } else if (props.preferenceForm.linkType === 'gre' || props.preferenceForm.linkType === 'ip6gre') {
+    } else if (isGre.value) {
         props.interfaceForm.credential = ''
     }
 
@@ -101,10 +113,7 @@ const checkAndContinue = () => {
         return
     }
 
-    if (props.preferenceForm.linkType !== 'direct' &&
-        props.preferenceForm.linkType !== 'gre' &&
-        props.preferenceForm.linkType !== 'ip6gre' &&
-        !props.interfaceForm.credential) {
+    if (!isDirectLike.value && !isGre.value && !props.interfaceForm.credential) {
         showError(t('pages.peering.step2'), t('pages.peering.mustEnterTunnelInformation'))
         return
     }
@@ -143,9 +152,9 @@ const checkAndContinue = () => {
                 if (!IPV4_REGEX.test(props.interfaceForm.endpoint)) throw new Error('Invalid endpoint for GRE')
             } else if (props.preferenceForm.linkType === 'ip6gre') {
                 if (!IPV6_REGEX.test(props.interfaceForm.endpoint)) throw new Error('Invalid endpoint for IP6GRE')
-            } else if (props.preferenceForm.linkType === 'direct') {
+            } else if (isDirectLike.value) {
                 if (!IPV4_REGEX.test(props.interfaceForm.endpoint) && !IPV6_REGEX.test(props.interfaceForm.endpoint)) {
-                    throw new Error('Invalid endpoint for Direct')
+                    throw new Error('Invalid endpoint for Direct/IX')
                 }
             } else {
                 const parsed = parseHostPortEndpoint(props.interfaceForm.endpoint)
@@ -153,13 +162,12 @@ const checkAndContinue = () => {
                 props.interfaceForm.endpoint = parsed
             }
         } else {
-            if (props.preferenceForm.linkType !== 'wireguard' && props.preferenceForm.linkType !== 'direct') {
+            if (props.preferenceForm.linkType !== 'wireguard' && !isDirectLike.value) {
                 throw new Error('Invalid endpoint')
             }
             props.interfaceForm.endpoint = ''
         }
-
-    } catch /*(error)*/ {
+    } catch {
         showError(t('pages.peering.step2'), t('pages.peering.inputValid'))
         return
     }
@@ -170,103 +178,162 @@ const checkAndContinue = () => {
 
 <template>
     <peer-info-card :router="props.router" :router-info="props.routerInfo" :link-type="props.preferenceForm.linkType"></peer-info-card>
-    <v-form class="interface-form">
 
-        <!-- IPv4 -->
+    <v-form class="interface-form" @submit.prevent="checkAndContinue">
+        <!-- Address Families Group -->
         <div class="form-card mb-4">
-            <div class="section-label mb-2">{{ t('pages.peering.ipv4') }}</div>
-            <v-switch v-model="props.interfaceForm.useIpv4" :label="t('pages.peering.useIpv4')" color="primary" hide-details class="mb-3" />
-            <v-textarea v-if="props.interfaceForm.useIpv4" v-model="props.interfaceForm.ipv4"
-                :label="t('pages.peering.ipv4')" auto-grow rows="1" variant="outlined" rounded="lg" density="comfortable"
-                :placeholder="`${t('pages.signIn.pleaseInput')} ${t('pages.peering.ipv4')}`" />
+            <div class="section-label mb-3">{{ t('pages.manage.session.ipAddresses') }}</div>
+
+            <!-- IPv4 -->
+            <div class="proto-row mb-3">
+                <v-switch v-model="props.interfaceForm.useIpv4" :label="t('pages.peering.useIpv4')" color="primary" density="compact" hide-details />
+                <v-expand-transition>
+                    <div v-if="props.interfaceForm.useIpv4" class="mt-2">
+                        <v-text-field
+                            v-model="props.interfaceForm.ipv4"
+                            :label="t('pages.peering.ipv4')"
+                            variant="outlined"
+                            rounded="lg"
+                            density="comfortable"
+                            hide-details
+                            placeholder="172.20.x.x"
+                        />
+                    </div>
+                </v-expand-transition>
+            </div>
+
+            <!-- IPv6 -->
+            <div class="proto-row mb-3">
+                <v-switch v-model="props.interfaceForm.useIpv6" :label="t('pages.peering.useIpv6')" color="primary" density="compact" hide-details />
+                <v-expand-transition>
+                    <div v-if="props.interfaceForm.useIpv6" class="mt-2">
+                        <v-text-field
+                            v-model="props.interfaceForm.ipv6"
+                            :label="t('pages.peering.ipv6')"
+                            variant="outlined"
+                            rounded="lg"
+                            density="comfortable"
+                            hide-details
+                            placeholder="fd42::x"
+                        />
+                    </div>
+                </v-expand-transition>
+            </div>
+
+            <!-- IPv6 Link-Local -->
+            <div class="proto-row">
+                <v-switch v-model="props.interfaceForm.useIpv6LinkLocal" :label="t('pages.peering.useIpv6LinkLocal')" color="primary" density="compact" hide-details />
+                <v-expand-transition>
+                    <div v-if="props.interfaceForm.useIpv6LinkLocal" class="mt-2">
+                        <v-text-field
+                            v-model="props.interfaceForm.ipv6LinkLocal"
+                            :label="t('pages.peering.ipv6LinkLocal')"
+                            variant="outlined"
+                            rounded="lg"
+                            density="comfortable"
+                            hide-details
+                            placeholder="fe80::xxxx"
+                        />
+                    </div>
+                </v-expand-transition>
+            </div>
         </div>
 
-        <!-- IPv6 -->
-        <div class="form-card mb-4">
-            <div class="section-label mb-2">{{ t('pages.peering.ipv6') }}</div>
-            <v-switch v-model="interfaceForm.useIpv6" :label="t('pages.peering.useIpv6')" color="primary" hide-details class="mb-3" />
-            <v-textarea v-if="props.interfaceForm.useIpv6" v-model="props.interfaceForm.ipv6"
-                :label="t('pages.peering.ipv6')" auto-grow rows="1" variant="outlined" rounded="lg" density="comfortable"
-                :placeholder="`${t('pages.signIn.pleaseInput')} ${t('pages.peering.ipv6')}`" />
-        </div>
-
-        <!-- IPv6 LL -->
-        <div class="form-card mb-4">
-            <div class="section-label mb-2">{{ t('pages.peering.ipv6LinkLocal') }}</div>
-            <v-switch v-model="interfaceForm.useIpv6LinkLocal" :label="t('pages.peering.useIpv6LinkLocal')" color="primary" hide-details class="mb-3" />
-            <v-textarea v-if="props.interfaceForm.useIpv6LinkLocal" v-model="props.interfaceForm.ipv6LinkLocal"
-                :label="t('pages.peering.ipv6LinkLocal')" auto-grow rows="1" variant="outlined" rounded="lg" density="comfortable"
-                :placeholder="`${t('pages.signIn.pleaseInput')} ${t('pages.peering.ipv6LinkLocal')}`" />
-        </div>
-
-        <!-- Endpoint & Credential — hidden for direct (no tunnel) -->
-        <div v-if="props.preferenceForm.linkType !== 'direct'" class="form-card mb-4">
-            <div class="section-label mb-3">{{ t('pages.peering.endpoint') }} &amp; {{ t('pages.peering.credential') }}</div>
-            <v-textarea
+        <!-- Endpoint & Credential — hidden for direct Ethernet and IX (no tunnel) -->
+        <div v-if="!isDirectLike" class="form-card mb-4">
+            <div class="section-label mb-3">{{ t('pages.peering.endpoint') }}<span v-if="!isGre"> &amp; {{ t('pages.peering.credential') }}</span></div>
+            <v-text-field
                 v-model="props.interfaceForm.endpoint"
-                :label="t('pages.peering.endpoint')" auto-grow rows="1" variant="outlined" rounded="lg" density="comfortable"
-                :placeholder="`${t('pages.peering.tunnelEndpointHint')}`"
-                class="mb-3" />
+                :label="t('pages.peering.endpoint')"
+                variant="outlined"
+                rounded="lg"
+                density="comfortable"
+                :placeholder="t('pages.peering.tunnelEndpointHint')"
+                :class="{ 'mb-3': !isGre }"
+                hide-details
+            />
 
-            <v-textarea
-                v-if="props.preferenceForm.linkType !== 'gre' && props.preferenceForm.linkType !== 'ip6gre'"
+            <v-text-field
+                v-if="!isGre"
                 v-model="props.interfaceForm.credential"
-                :label="t('pages.peering.credential')" auto-grow rows="1" variant="outlined" rounded="lg" density="comfortable"
-                :placeholder="`${t('pages.peering.tunnelCredentialHint')}`"
-                class="mb-3" />
+                :label="t('pages.peering.credential')"
+                variant="outlined"
+                rounded="lg"
+                density="comfortable"
+                :placeholder="t('pages.peering.tunnelCredentialHint')"
+                hide-details
+            />
         </div>
 
         <!-- MTU -->
         <div class="form-card mb-4">
-            <div class="section-label mb-3">{{ t('pages.peering.mtu') }}</div>
-            <v-text-field v-model.number="props.interfaceForm.mtu" variant="outlined" rounded="lg" density="comfortable"
-                :label="t('pages.peering.mtu')" type="number" :min="1280" :max="9999"
-                :placeholder="`${t('pages.signIn.pleaseInput')} MTU`" />
+            <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                <span class="section-label">{{ t('pages.peering.mtu') }}</span>
+                <div class="d-flex flex-wrap ga-1">
+                    <v-chip
+                        v-for="preset in mtuPresets"
+                        :key="preset"
+                        size="x-small"
+                        rounded="lg"
+                        :variant="props.interfaceForm.mtu === preset ? 'flat' : 'outlined'"
+                        :color="props.interfaceForm.mtu === preset ? 'primary' : undefined"
+                        class="font-mono cursor-pointer"
+                        @click="props.interfaceForm.mtu = preset"
+                    >
+                        {{ preset }}
+                    </v-chip>
+                </div>
+            </div>
+            <v-text-field
+                v-model.number="props.interfaceForm.mtu"
+                variant="outlined"
+                rounded="lg"
+                density="comfortable"
+                :label="t('pages.peering.mtu')"
+                type="number"
+                :min="1280"
+                :max="9999"
+                hide-details
+            />
         </div>
 
         <div class="d-flex justify-center mt-6 ga-3">
-            <v-btn variant="outlined" rounded="xl" @click="props.prevStep()">{{ t('pages.peering.back') }}</v-btn>
-            <v-btn color="primary" prepend-icon="mdi-send" rounded="pill" @click="checkAndContinue">
+            <v-btn variant="tonal" rounded="pill" prepend-icon="mdi-arrow-left" class="px-6" @click="props.prevStep()">
+                {{ t('pages.peering.back') }}
+            </v-btn>
+            <v-btn type="submit" color="primary" variant="flat" append-icon="mdi-arrow-right" rounded="pill" class="px-7">
                 {{ t('pages.signIn.continue') }}
             </v-btn>
         </div>
     </v-form>
 
     <v-dialog v-model="showErrorDialog" max-width="400">
-        <v-card rounded="xl" class="pa-2">
-            <v-card-title class="text-h6">{{ errorDialogTitle }}</v-card-title>
-            <v-card-text>{{ errorDialogContent }}</v-card-text>
-            <v-card-actions>
+        <v-card rounded="xl" color="surface-container-low" class="pa-2">
+            <v-card-title class="text-h6 pt-4 px-5">{{ errorDialogTitle }}</v-card-title>
+            <v-card-text class="px-5 text-body-2 text-medium-emphasis">{{ errorDialogContent }}</v-card-text>
+            <v-card-actions class="px-5 pb-4">
                 <v-spacer />
-                <v-btn color="primary" @click="showErrorDialog = false" rounded="xl">{{ t('common.ok') }}</v-btn>
+                <v-btn color="primary" variant="flat" rounded="pill" class="px-5" @click="showErrorDialog = false">{{ t('common.ok') }}</v-btn>
             </v-card-actions>
         </v-card>
     </v-dialog>
 </template>
 
 <style scoped>
-.interface-form {
-    padding: 0;
-}
-
-/* ============================================================
-   Form Card
-   ============================================================ */
 .form-card {
-    background: rgba(var(--v-theme-surface-variant), 0.35);
-    border-radius: 12px;
-    padding: 16px;
-    margin-bottom: 12px;
+    background-color: rgb(var(--v-theme-surface-container-high));
+    border-radius: 18px;
+    padding: 16px 18px;
 }
 
-/* ============================================================
-   Section Label
-   ============================================================ */
 .section-label {
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     color: rgb(var(--v-theme-on-surface-variant));
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.03em;
+}
+
+.cursor-pointer {
+    cursor: pointer;
 }
 </style>

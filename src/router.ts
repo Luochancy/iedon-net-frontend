@@ -91,16 +91,28 @@ const pageRoutes: RouteRecordRaw[] = [
 
 const routerHistory = createWebHistory()
 
+// Ensure browser reload (F5) always starts cleanly from the top instead of restoring stale scroll offsets
+if (typeof window !== 'undefined') {
+  if ('scrollRestoration' in window.history) {
+    window.history.scrollRestoration = 'manual'
+  }
+  window.scrollTo({ top: 0, left: 0 })
+}
+
 const router = createRouter({
   history: routerHistory,
   routes: pageRoutes,
-  scrollBehavior(to, from, savedPosition) {
-    // Smooth scroll behavior for SPA navigation
-    if (savedPosition) {
-      return savedPosition
-    } else {
-      return { top: 0, behavior: 'smooth' }
-    }
+  scrollBehavior(_to, _from, savedPosition) {
+    // Wait for LayoutContent's out-in leave transition (~140ms) before scrolling so new pages always land cleanly at top
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        if (savedPosition) {
+          resolve(savedPosition)
+        } else {
+          resolve({ top: 0, left: 0 })
+        }
+      }, 150)
+    })
   }
 })
 

@@ -16,14 +16,14 @@ See the LICENSE file in the project root for details.
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { loggedIn, showSnackbar } from '../../common/helper'
+import { currentAsn, isAdmin, loggedIn, showSnackbar } from '../../common/helper'
 import { makeRequest, WhoisResponse } from '../../common/packetHandler'
 import config from "../../config"
 
 //@ts-ignore
 import md5 from 'md5'
 
-const t = useI18n().t
+const { t } = useI18n()
 const router = useRouter()
 
 const asn = ref('')
@@ -31,6 +31,7 @@ const person = ref('')
 const gravatarUrl = ref('')
 const whoisData = ref<WhoisResponse | null>(null)
 const whoisLoading = ref(false)
+const signOutDialogOpen = ref(false)
 
 const getGravatar = (_email: string) => `${config.gravatarUrlPrefix}${md5(_email.trim().toLocaleLowerCase())}`
 
@@ -46,6 +47,27 @@ const fetchWhois = async () => {
     } finally {
         whoisLoading.value = false
     }
+}
+
+const copyValue = async (val: string) => {
+    if (!val) return
+    try {
+        await navigator.clipboard.writeText(val)
+        showSnackbar(t('pages.nodes.copied'), 'info')
+    } catch {
+        // ignore
+    }
+}
+
+const doSignOut = () => {
+    localStorage.removeItem('token')
+    localStorage.removeItem('asn')
+    localStorage.removeItem('person')
+    localStorage.removeItem('email')
+    currentAsn.value = ''
+    loggedIn.value = false
+    signOutDialogOpen.value = false
+    window.location.href = '/'
 }
 
 const toList = (val: string | string[] | undefined): string[] => {
@@ -65,168 +87,283 @@ onMounted(async () => {
     if (rawEmail.length !== 0) gravatarUrl.value = getGravatar(rawEmail)
     await fetchWhois()
 })
-
 </script>
 
 <template>
     <div class="my-account-page">
-        <!-- User Info -->
-        <v-card rounded="xl" elevation="0" border class="mb-6">
-            <v-card-text>
-                <div class="user-info-card">
-                    <v-avatar size="48" rounded="lg" class="mr-4" v-if="gravatarUrl.length !== 0">
+        <!-- Identity Hero Card -->
+        <v-card rounded="xl" elevation="0" color="surface-container-low" class="account-card pa-6 mb-6">
+            <div class="d-flex align-center justify-space-between flex-wrap ga-4">
+                <div class="d-flex align-center ga-4 min-width-0">
+                    <v-avatar size="60" rounded="xl" v-if="gravatarUrl.length !== 0">
                         <v-img :src="gravatarUrl" />
                     </v-avatar>
-                    <v-avatar size="48" rounded="lg" class="mr-4" color="primary"
-                        v-else-if="person.substring(0, 1) || asn.substring(asn.length - 4 - 1)">
-                        <span class="text-h6 text-white">{{ person.substring(0, 1) ||
-                            asn.substring(asn.length - 4 - 1) }}</span>
+                    <v-avatar size="60" rounded="xl" color="primary-container" v-else-if="person.substring(0, 1) || asn.slice(-4)">
+                        <span class="text-h5 font-weight-bold" style="color: rgb(var(--v-theme-on-primary-container))">
+                            {{ person.substring(0, 1) || asn.slice(-2) }}
+                        </span>
                     </v-avatar>
-                    <v-avatar size="48" rounded="lg" class="mr-4" color="surface-variant" v-else>
-                        <v-icon>mdi-account</v-icon>
+                    <v-avatar size="60" rounded="xl" color="surface-container-high" v-else>
+                        <v-icon size="28">mdi-account</v-icon>
                     </v-avatar>
-                    <div class="user-details">
-                        <div class="text-subtitle-1 font-weight-medium">{{ person || asn }}</div>
-                        <div class="text-caption text-medium-emphasis">AS{{ asn }}</div>
+                    <div class="min-width-0">
+                        <div class="d-flex align-center flex-wrap ga-2">
+                            <h2 class="text-h6 font-weight-bold text-truncate" style="color: rgb(var(--v-theme-on-surface))">
+                                {{ person || `AS${asn}` }}
+                            </h2>
+                            <v-chip
+                                v-if="isAdmin"
+                                size="x-small"
+                                color="tertiary"
+                                variant="tonal"
+                                rounded="pill"
+                                prepend-icon="mdi-shield-crown-outline"
+                            >
+                                Admin
+                            </v-chip>
+                        </div>
+                        <div class="d-flex align-center ga-2 mt-1">
+                            <v-chip
+                                size="small"
+                                variant="tonal"
+                                color="primary"
+                                rounded="lg"
+                                class="font-mono cursor-pointer"
+                                @click="copyValue(`AS${asn}`)"
+                            >
+                                AS{{ asn }}
+                                <v-icon end size="13">mdi-content-copy</v-icon>
+                            </v-chip>
+                            <span v-if="whoisData?.asName" class="text-body-2 text-medium-emphasis font-mono">
+                                {{ whoisData.asName }}
+                            </span>
+                        </div>
                     </div>
                 </div>
-            </v-card-text>
+
+                <div class="d-flex align-center ga-2">
+                    <v-btn
+                        variant="tonal"
+                        rounded="pill"
+                        size="small"
+                        prepend-icon="mdi-refresh"
+                        :loading="whoisLoading"
+                        @click="fetchWhois"
+                    >
+                        {{ t('pages.metrics.refresh') }}
+                    </v-btn>
+                    <v-btn
+                        variant="outlined"
+                        color="error"
+                        rounded="pill"
+                        size="small"
+                        prepend-icon="mdi-logout"
+                        @click="signOutDialogOpen = true"
+                    >
+                        {{ t('header.signOut') }}
+                    </v-btn>
+                </div>
+            </div>
         </v-card>
 
-        <!-- WHOIS Info -->
-        <v-card rounded="xl" elevation="0" border>
-            <v-card-text>
-                <h2 class="text-h6 mb-4 font-weight-medium d-flex align-center ga-2">
-                    <v-icon size="20">mdi-database-search</v-icon>
-                    DN42 WHOIS
-                </h2>
-
-                <v-progress-linear v-if="whoisLoading" indeterminate color="primary" class="mb-4" />
-
-                <template v-else-if="whoisData">
-                    <div class="whois-grid">
-                        <div class="whois-item" v-if="whoisData.asn">
-                            <span class="whois-label">{{ t('pages.manage.account.asn') }}</span>
-                            <span class="whois-value font-weight-medium">{{ whoisData.asn }}</span>
-                        </div>
-                        <div class="whois-item" v-if="whoisData.asName">
-                            <span class="whois-label">{{ t('pages.manage.account.asName') }}</span>
-                            <span class="whois-value">{{ whoisData.asName }}</span>
-                        </div>
-                        <div class="whois-item" v-if="whoisData.descr">
-                            <span class="whois-label">{{ t('pages.manage.account.descr') }}</span>
-                            <span class="whois-value">{{ whoisData.descr }}</span>
-                        </div>
-                        <div class="whois-item" v-if="whoisData.country">
-                            <span class="whois-label">{{ t('pages.manage.account.country') }}</span>
-                            <span class="whois-value">{{ whoisData.country.toUpperCase() }}</span>
-                        </div>
-                        <div class="whois-item" v-if="whoisData.org">
-                            <span class="whois-label">{{ t('pages.manage.account.org') }}</span>
-                            <span class="whois-value">{{ whoisData.org }}</span>
-                        </div>
-                        <div class="whois-item" v-if="whoisData.status">
-                            <span class="whois-label">{{ t('pages.manage.account.status') }}</span>
-                            <v-chip size="x-small" color="success" variant="flat">{{ whoisData.status }}</v-chip>
+        <!-- DN42 WHOIS Info -->
+        <v-card rounded="xl" elevation="0" color="surface-container-low" class="account-card pa-6">
+            <div class="d-flex align-center justify-space-between ga-2 mb-5">
+                <div class="d-flex align-center ga-3">
+                    <div class="section-icon section-icon--primary">
+                        <v-icon size="20">mdi-database-search-outline</v-icon>
+                    </div>
+                    <div>
+                        <h3 class="text-subtitle-1 font-weight-semibold" style="color: rgb(var(--v-theme-on-surface))">
+                            DN42 WHOIS
+                        </h3>
+                        <div v-if="whoisData?.source" class="text-caption text-medium-emphasis font-mono">
+                            {{ whoisData.source }}
                         </div>
                     </div>
+                </div>
+                <v-chip v-if="whoisData?.status" size="small" color="success" variant="tonal" rounded="pill">
+                    {{ whoisData.status }}
+                </v-chip>
+            </div>
 
-                    <v-divider class="my-4" />
+            <v-progress-linear v-if="whoisLoading" indeterminate color="primary" rounded class="mb-4" />
 
-                    <div class="whois-grid">
-                        <div class="whois-item" v-if="whoisData.adminC">
-                            <span class="whois-label">{{ t('pages.manage.account.adminC') }}</span>
-                            <span class="whois-value">{{ whoisData.adminC }}</span>
+            <template v-else-if="whoisData">
+                <v-row>
+                    <!-- AS Registration Details -->
+                    <v-col cols="12" md="6">
+                        <div class="whois-group pa-4 rounded-xl h-100">
+                            <div class="group-title mb-3">{{ t('pages.manage.account.registrationInfo') }}</div>
+                            <div class="whois-list">
+                                <div class="whois-item" v-if="whoisData.asn">
+                                    <span class="whois-label">{{ t('pages.manage.account.asn') }}</span>
+                                    <span class="whois-value font-mono cursor-pointer" @click="copyValue(whoisData.asn)">
+                                        {{ whoisData.asn }}
+                                    </span>
+                                </div>
+                                <div class="whois-item" v-if="whoisData.asName">
+                                    <span class="whois-label">{{ t('pages.manage.account.asName') }}</span>
+                                    <span class="whois-value font-mono">{{ whoisData.asName }}</span>
+                                </div>
+                                <div class="whois-item" v-if="whoisData.descr">
+                                    <span class="whois-label">{{ t('pages.manage.account.descr') }}</span>
+                                    <span class="whois-value">{{ whoisData.descr }}</span>
+                                </div>
+                                <div class="whois-item" v-if="whoisData.country">
+                                    <span class="whois-label">{{ t('pages.manage.account.country') }}</span>
+                                    <span class="whois-value font-mono">{{ whoisData.country.toUpperCase() }}</span>
+                                </div>
+                                <div class="whois-item" v-if="whoisData.org">
+                                    <span class="whois-label">{{ t('pages.manage.account.org') }}</span>
+                                    <span class="whois-value font-mono">{{ whoisData.org }}</span>
+                                </div>
+                            </div>
                         </div>
-                        <div class="whois-item" v-if="whoisData.techC">
-                            <span class="whois-label">{{ t('pages.manage.account.techC') }}</span>
-                            <span class="whois-value">{{ whoisData.techC }}</span>
+                    </v-col>
+
+                    <!-- Maintainers & Contacts -->
+                    <v-col cols="12" md="6">
+                        <div class="whois-group pa-4 rounded-xl h-100">
+                            <div class="group-title mb-3">{{ t('pages.manage.account.maintainerInfo') }}</div>
+                            <div class="whois-list">
+                                <div class="whois-item" v-if="whoisData.adminC">
+                                    <span class="whois-label">{{ t('pages.manage.account.adminC') }}</span>
+                                    <span class="whois-value font-mono cursor-pointer" @click="copyValue(whoisData.adminC)">{{ whoisData.adminC }}</span>
+                                </div>
+                                <div class="whois-item" v-if="whoisData.techC">
+                                    <span class="whois-label">{{ t('pages.manage.account.techC') }}</span>
+                                    <span class="whois-value font-mono cursor-pointer" @click="copyValue(whoisData.techC)">{{ whoisData.techC }}</span>
+                                </div>
+                                <div class="whois-item" v-for="mnt in toList(whoisData.mntBy)" :key="'mnt-' + mnt">
+                                    <span class="whois-label">{{ t('pages.manage.account.mntBy') }}</span>
+                                    <span class="whois-value font-mono cursor-pointer" @click="copyValue(mnt)">{{ mnt }}</span>
+                                </div>
+                                <div class="whois-item" v-for="mnt in toList(whoisData.mntLower)" :key="'mntl-' + mnt">
+                                    <span class="whois-label">{{ t('pages.manage.account.mntLower') }}</span>
+                                    <span class="whois-value font-mono cursor-pointer" @click="copyValue(mnt)">{{ mnt }}</span>
+                                </div>
+                                <div class="whois-item" v-for="mnt in toList(whoisData.mntRoutes)" :key="'mntr-' + mnt">
+                                    <span class="whois-label">{{ t('pages.manage.account.mntRoutes') }}</span>
+                                    <span class="whois-value font-mono cursor-pointer" @click="copyValue(mnt)">{{ mnt }}</span>
+                                </div>
+                                <div class="whois-item" v-if="whoisData.notify">
+                                    <span class="whois-label">{{ t('pages.manage.account.notify') }}</span>
+                                    <span class="whois-value font-mono cursor-pointer" @click="copyValue(whoisData.notify)">{{ whoisData.notify }}</span>
+                                </div>
+                            </div>
                         </div>
-                        <div class="whois-item" v-for="mnt in toList(whoisData.mntBy)" :key="'mnt-' + mnt">
-                            <span class="whois-label">{{ t('pages.manage.account.mntBy') }}</span>
-                            <span class="whois-value">{{ mnt }}</span>
-                        </div>
-                        <div class="whois-item" v-for="mnt in toList(whoisData.mntLower)" :key="'mntl-' + mnt">
-                            <span class="whois-label">{{ t('pages.manage.account.mntLower') }}</span>
-                            <span class="whois-value">{{ mnt }}</span>
-                        </div>
-                        <div class="whois-item" v-for="mnt in toList(whoisData.mntRoutes)" :key="'mntr-' + mnt">
-                            <span class="whois-label">{{ t('pages.manage.account.mntRoutes') }}</span>
-                            <span class="whois-value">{{ mnt }}</span>
-                        </div>
-                        <div class="whois-item" v-if="whoisData.notify">
-                            <span class="whois-label">{{ t('pages.manage.account.notify') }}</span>
-                            <span class="whois-value">{{ whoisData.notify }}</span>
-                        </div>
-                        <div class="whois-item" v-if="whoisData.source">
-                            <span class="whois-label">{{ t('pages.manage.account.source') }}</span>
-                            <span class="whois-value">{{ whoisData.source }}</span>
-                        </div>
+                    </v-col>
+                </v-row>
+
+                <div v-if="whoisData.remarks" class="mt-4">
+                    <span class="whois-label d-block mb-2">{{ t('pages.manage.account.remarks') }}</span>
+                    <div class="whois-remarks font-mono">
+                        <span v-for="line in toList(whoisData.remarks)" :key="line">{{ line }}</span>
                     </div>
+                </div>
+            </template>
 
-                    <div v-if="whoisData.remarks" class="mt-4">
-                        <span class="whois-label d-block mb-1">{{ t('pages.manage.account.remarks') }}</span>
-                        <div class="whois-remarks">
-                            <span v-for="line in toList(whoisData.remarks)" :key="line">{{ line }}</span>
-                        </div>
-                    </div>
-                </template>
-
-                <v-alert v-else type="info" variant="tonal" rounded="lg">
-                    {{ t('pages.manage.account.whoisUnavailable') }}
-                </v-alert>
-            </v-card-text>
+            <v-alert v-else type="info" variant="tonal" rounded="xl">
+                {{ t('pages.manage.account.whoisUnavailable') }}
+            </v-alert>
         </v-card>
+
+        <!-- Sign out confirmation dialog -->
+        <v-dialog v-model="signOutDialogOpen" max-width="400">
+            <v-card rounded="xl" color="surface-container-low" class="pa-2">
+                <v-card-title class="text-h6 pt-4 px-5">{{ t('header.signOut') }}</v-card-title>
+                <v-card-text class="text-body-2 text-medium-emphasis px-5">
+                    {{ t('header.signOutConfirm') }}
+                </v-card-text>
+                <v-card-actions class="px-5 pb-4">
+                    <v-spacer />
+                    <v-btn variant="text" rounded="pill" @click="signOutDialogOpen = false">{{ t('common.cancel') }}</v-btn>
+                    <v-btn color="error" variant="flat" rounded="pill" class="px-5" @click="doSignOut">{{ t('common.ok') }}</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
     </div>
 </template>
 
 <style scoped>
 .my-account-page {
-    max-width: 600px;
+    max-width: 980px;
     margin: 0 auto;
 }
-.user-info-card {
+
+.min-width-0 {
+    min-width: 0;
+}
+
+.account-card {
+    border: 1px solid rgba(var(--v-theme-outline-variant), 0.45);
+}
+
+.section-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 14px;
     display: flex;
     align-items: center;
-    padding: 16px;
-    border-radius: 12px;
-    background: rgb(var(--v-theme-surface-variant));
+    justify-content: center;
+    flex-shrink: 0;
 }
-.whois-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px 24px;
+
+.section-icon--primary {
+    background-color: rgb(var(--v-theme-primary-container));
+    color: rgb(var(--v-theme-on-primary-container));
 }
+
+.whois-group {
+    background-color: rgb(var(--v-theme-surface-container-high));
+}
+
+.group-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: rgb(var(--v-theme-on-surface-variant));
+    letter-spacing: 0.03em;
+}
+
+.whois-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
 .whois-item {
     display: flex;
     flex-direction: column;
     gap: 2px;
 }
+
 .whois-label {
     font-size: 11px;
     font-weight: 600;
     text-transform: uppercase;
     color: rgb(var(--v-theme-on-surface-variant));
-    letter-spacing: 0.5px;
+    letter-spacing: 0.4px;
 }
+
 .whois-value {
     font-size: 13px;
     color: rgb(var(--v-theme-on-surface));
     word-break: break-all;
 }
+
 .whois-remarks {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    font-size: 13px;
+    gap: 4px;
+    font-size: 12px;
     color: rgb(var(--v-theme-on-surface-variant));
-    padding: 8px 12px;
-    border-radius: 8px;
-    background: rgb(var(--v-theme-surface-variant));
+    padding: 14px 16px;
+    border-radius: 16px;
+    background: rgb(var(--v-theme-surface-container-high));
 }
-@media (max-width: 480px) {
-    .whois-grid {
-        grid-template-columns: 1fr;
-    }
+
+.cursor-pointer {
+    cursor: pointer;
 }
 </style>

@@ -31,8 +31,8 @@ export const openNotification = (_placement: string, type: 'error' | 'info' | 's
   showSnackbar(text, type, (duration || 5) * 1000)
 }
 
-export const loggedIn = ref(false)
-export const currentAsn = ref(localStorage.getItem('asn') || '')
+export const loggedIn = ref(Boolean(typeof window !== 'undefined' && localStorage.getItem('token') && localStorage.getItem('asn')))
+export const currentAsn = ref(typeof window !== 'undefined' ? (localStorage.getItem('asn') || '') : '')
 
 export const setLoggedInSession = (token: string, asn: string | number, person?: string, email?: string) => {
   const normalizedAsn = String(asn).replace(/^AS/i, '').trim()

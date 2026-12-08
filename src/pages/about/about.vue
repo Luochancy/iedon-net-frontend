@@ -5,7 +5,7 @@ pages/about/about.vue
 Copyright (C) 2026 Luochancy
 
 Licensed under the GNU General Public License v3.0.
-See LICENSE in the project root.
+See the LICENSE file in the project root for details.
 *******************************************************************
 -->
 <script setup lang="ts">

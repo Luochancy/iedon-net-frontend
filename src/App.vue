@@ -155,10 +155,10 @@ onUnmounted(() => {
         <v-snackbar
             v-model="snackbar.show"
             :timeout="snackbar.timeout"
-            :color="snackbar.color"
+            :color="snackbar.color === 'info' ? 'inverse-surface' : snackbar.color"
             location="bottom end"
-            rounded="lg"
-            elevation="6"
+            rounded="xl"
+            elevation="3"
         >
             <div class="d-flex align-center">
                 <v-icon v-if="snackbar.color === 'error'" start size="20" class="mr-2">mdi-alert-circle-outline</v-icon>
@@ -175,6 +175,22 @@ onUnmounted(() => {
 </template>
 
 <style>
+:root {
+    --md-easing-emphasized: cubic-bezier(0.2, 0, 0, 1);
+    --md-easing-emphasized-decel: cubic-bezier(0.05, 0.7, 0.1, 1);
+    --md-easing-emphasized-accel: cubic-bezier(0.3, 0, 0.8, 0.15);
+    --md-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+    --md-duration-short: 160ms;
+    --md-duration-medium: 260ms;
+    --md-duration-long: 380ms;
+    --md-shape-sm: 8px;
+    --md-shape-md: 12px;
+    --md-shape-lg: 16px;
+    --md-shape-xl: 24px;
+    --md-shape-full: 9999px;
+    --md-mono-font: 'JetBrains Mono', 'Roboto Mono', 'Fira Code', 'SF Mono', Consolas, monospace;
+}
+
 html,
 #app {
     width: 100%;
@@ -183,39 +199,79 @@ html,
 
 body {
     margin: 0;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    background-color: rgb(var(--v-theme-background));
+    color: rgb(var(--v-theme-on-surface));
 }
 
 * {
     box-sizing: border-box;
 }
 
-/* MD3 typography: global smooth font rendering */
-body {
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
+/* MD3 Typography & tactile press feedback */
+.v-btn {
+    text-transform: none !important;
+    letter-spacing: 0.01em !important;
+    font-weight: 500;
+    transition: transform var(--md-duration-short) var(--md-easing-emphasized),
+                background-color var(--md-duration-short) var(--md-easing-standard),
+                border-color var(--md-duration-short) ease,
+                opacity var(--md-duration-short) ease;
 }
 
-/* --- Global transitions --- */
-
-/* Page content fade-in */
-.v-main > .v-container,
-.v-main > div {
-    animation: page-fade-in 0.45s ease-out;
+.v-btn:not(.v-btn--disabled):active {
+    transform: scale(0.97);
 }
 
-@keyframes page-fade-in {
-    from { opacity: 0; transform: translateY(12px); }
-    to { opacity: 1; transform: translateY(0); }
+.v-chip {
+    transition: transform var(--md-duration-short) var(--md-easing-emphasized),
+                background-color var(--md-duration-short) var(--md-easing-standard),
+                border-color var(--md-duration-short) ease;
 }
 
-/* Smoother dialogs */
+.v-tab {
+    text-transform: none !important;
+    letter-spacing: 0.01em !important;
+    font-weight: 500;
+}
+
+/* MD3 Dialog tonal elevation & extra-large container shape (28px) */
 .v-dialog > .v-overlay__content {
-    transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s ease;
+    transition: transform var(--md-duration-medium) var(--md-easing-emphasized-decel), opacity 0.2s ease;
 }
 
-/* Tabs content crossfade */
-.v-tabs-window-item {
-    transition: opacity 0.35s ease;
+.v-dialog > .v-overlay__content > .v-card {
+    background-color: rgb(var(--v-theme-surface-container-low)) !important;
+    border: 1px solid rgba(var(--v-theme-outline-variant), 0.55);
+    border-radius: 28px !important;
+}
+
+/* MD3 Data Table tonal header & clean divider */
+.v-data-table {
+    background-color: transparent !important;
+}
+
+.v-data-table thead th {
+    color: rgb(var(--v-theme-on-surface-variant)) !important;
+    font-weight: 600 !important;
+    font-size: 0.78rem !important;
+    letter-spacing: 0.02em;
+}
+
+.v-data-table tbody tr {
+    transition: background-color 0.16s var(--md-easing-standard);
+}
+
+/* MD3 Card subtle hairline border */
+.v-card--border {
+    border-color: rgba(var(--v-theme-outline-variant), 0.55) !important;
+}
+
+/* MD3 Monospace tabular numbers utility */
+.font-mono {
+    font-family: var(--md-mono-font);
+    font-variant-numeric: tabular-nums;
 }
 
 /* Skeleton pulse refinement */
@@ -223,21 +279,33 @@ body {
     --skeleton-gradient: linear-gradient(90deg, transparent 0%, rgba(var(--v-theme-on-surface), 0.06) 40%, rgba(var(--v-theme-on-surface), 0.06) 60%, transparent 100%);
 }
 
-/* Data table row hover transition */
-.v-data-table tbody tr {
-    transition: background-color 0.2s ease;
-}
-
-/* Button press feedback */
-.v-btn {
-    transition: transform 0.12s ease, opacity 0.2s ease !important;
-}
-.v-btn:active {
-    transform: scale(0.97);
-}
-
 /* Progress linear smoother */
 .v-progress-linear {
-    transition: opacity 0.4s ease;
+    transition: opacity 0.35s var(--md-easing-standard);
+}
+
+/* Reusable MD3 subtle entrance & smooth collapse utilities */
+@keyframes md3-fade-up {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.md3-fade-up {
+    animation: md3-fade-up var(--md-duration-long) var(--md-easing-emphasized-decel) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
 }
 </style>

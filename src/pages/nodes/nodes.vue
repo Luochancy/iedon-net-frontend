@@ -20,6 +20,7 @@ import { makeRequest, RouterMetadata, RoutersResponse } from '../../common/packe
 import { loggedIn, siteConfig, registerPageTitle, showSnackbar } from '../../common/helper'
 import { parseI18nContent } from '../../common/i18nContent'
 import RouterLocationAvatar from '../../components/RouterLocationAvatar.vue'
+import { getLinkTypeDisplayLabel, isIxLinkType } from '../../common/linkType'
 
 //@ts-ignore
 import markdown_it from 'markdown-it'
@@ -305,14 +306,12 @@ const getAgentVersion = (versionString: string) => {
     return match ? match[1] : 'N/A'
 }
 
-const getConnectionTypeLabel = (linkType: string) => {
-    const key = `pages.peering.${linkType}`
-    const translated = t(key)
-    // If translation not found, return original string in title case
-    return translated !== key ? translated : linkType.charAt(0).toUpperCase() + linkType.slice(1)
+const getConnectionTypeLabel = (linkType: string, r?: RouterMetadata) => {
+    return getLinkTypeDisplayLabel(t, linkType, r)
 }
 
 const getConnectionIcon = (linkType: string) => {
+    if (isIxLinkType(linkType)) return 'mdi-swap-horizontal-bold'
     const iconMap: { [key: string]: string } = {
         'wireguard': 'mdi-lightning-bolt',
         'openvpn': 'mdi-web',
@@ -325,6 +324,7 @@ const getConnectionIcon = (linkType: string) => {
 }
 
 const getConnectionBadgeClass = (linkType: string) => {
+    if (isIxLinkType(linkType)) return 'ix'
     const classMap: { [key: string]: string } = {
         'wireguard': 'wireguard',
         'openvpn': 'openvpn',
@@ -360,29 +360,44 @@ const goToNodeHealth = (uuid: string) => {
             <p class="text-body-1 text-medium-emphasis">{{ t('pages.nodes.subTitle') }}</p>
         </div>
 
-        <!-- Search Section -->
-        <div class="d-flex justify-center align-center flex-wrap ga-3 mb-6">
+        <!-- Search Section (MD3 Search Bar) -->
+        <div class="d-flex justify-center align-center flex-wrap ga-3 mb-5">
             <v-text-field v-model="searchKeywords" :placeholder="t('pages.nodes.search')"
                 class="search-input" variant="solo-filled" rounded="pill" density="comfortable"
                 bg-color="surface-container-high"
-                prepend-inner-icon="mdi-magnify" :disabled="loading" hide-details flat />
+                prepend-inner-icon="mdi-magnify"
+                :append-inner-icon="searchKeywords ? 'mdi-close' : undefined"
+                @click:append-inner="searchKeywords = ''"
+                :disabled="loading" hide-details flat />
         </div>
 
-        <!-- Region Filter Section -->
-        <div v-if="!loading && routers.length > 0" class="region-filter-bar d-flex justify-center mb-6">
-            <div class="d-flex flex-wrap ga-2 justify-center align-center" style="max-width: 900px; width: 100%;">
-                <v-btn size="small" rounded="pill"
-                    :color="selectedRegion === 'all' ? 'primary' : 'default'"
+        <!-- Region Filter Section (MD3 Filter Chips) -->
+        <div v-if="!loading && routers.length > 0" class="region-filter-bar d-flex justify-center mb-7">
+            <div class="d-flex flex-wrap ga-2 justify-center align-center" style="max-width: 920px; width: 100%;">
+                <v-chip
+                    size="default"
+                    rounded="lg"
                     :variant="selectedRegion === 'all' ? 'flat' : 'outlined'"
-                    @click="setRegionFilter('all')">
+                    :color="selectedRegion === 'all' ? 'secondary-container' : 'outline'"
+                    :class="selectedRegion === 'all' ? 'md3-filter-chip--active' : 'md3-filter-chip'"
+                    @click="setRegionFilter('all')"
+                >
+                    <v-icon v-if="selectedRegion === 'all'" start size="16">mdi-check</v-icon>
                     {{ t('pages.nodes.regions.All') }} ({{ routers.length }})
-                </v-btn>
-                <v-btn v-for="region in availableRegions" :key="region" size="small" rounded="pill"
-                    :color="selectedRegion === region ? 'primary' : 'default'"
+                </v-chip>
+                <v-chip
+                    v-for="region in availableRegions"
+                    :key="region"
+                    size="default"
+                    rounded="lg"
                     :variant="selectedRegion === region ? 'flat' : 'outlined'"
-                    @click="setRegionFilter(region)">
+                    :color="selectedRegion === region ? 'secondary-container' : 'outline'"
+                    :class="selectedRegion === region ? 'md3-filter-chip--active' : 'md3-filter-chip'"
+                    @click="setRegionFilter(region)"
+                >
+                    <v-icon v-if="selectedRegion === region" start size="16">mdi-check</v-icon>
                     {{ t(`pages.nodes.regions.${region}`) }} ({{ regionCounts[region] }})
-                </v-btn>
+                </v-chip>
             </div>
         </div>
 
@@ -442,7 +457,7 @@ const goToNodeHealth = (uuid: string) => {
                             @click.stop="redirectToPeering(r, linkType)"
                             :class="getConnectionBadgeClass(linkType)">
                             <v-icon size="14" class="connection-badge-icon">{{ getConnectionIcon(linkType) }}</v-icon>
-                            <span class="connection-badge-text">{{ getConnectionTypeLabel(linkType) }}</span>
+                            <span class="connection-badge-text">{{ getConnectionTypeLabel(linkType, r) }}</span>
                         </div>
                     </div>
                 </div>
@@ -508,29 +523,36 @@ const goToNodeHealth = (uuid: string) => {
    MD3 Transitions
    ============================================================ */
 
-/* Region filter buttons — MD3 state transition */
-.region-filter-bar :deep(.v-btn) {
-    transition: all 0.2s cubic-bezier(0.0, 0.0, 0.2, 1.0);
+/* MD3 Filter Chips */
+.md3-filter-chip {
+    color: rgb(var(--v-theme-on-surface-variant)) !important;
+    border-color: rgba(var(--v-theme-outline), 0.5) !important;
+    cursor: pointer;
+}
+.md3-filter-chip--active {
+    color: rgb(var(--v-theme-on-secondary-container)) !important;
+    font-weight: 600;
+    cursor: pointer;
 }
 
 /* Card grid — MD3 list transitions (no scale, standard easing) */
 .card-list-enter-active {
-    transition: all 0.3s cubic-bezier(0.0, 0.0, 0.2, 1.0);
+    transition: all 0.28s cubic-bezier(0.05, 0.7, 0.1, 1.0);
 }
 .card-list-leave-active {
-    transition: all 0.2s cubic-bezier(0.4, 0.0, 1.0, 1.0);
+    transition: all 0.18s cubic-bezier(0.3, 0.0, 0.8, 0.15);
     position: absolute;
 }
 .card-list-enter-from {
     opacity: 0;
-    transform: translateY(40px);
+    transform: translateY(20px);
 }
 .card-list-leave-to {
     opacity: 0;
-    transform: translateY(-12px);
+    transform: translateY(-8px);
 }
 .card-list-move {
-    transition: transform 0.3s cubic-bezier(0.0, 0.0, 0.2, 1.0);
+    transition: transform 0.28s cubic-bezier(0.2, 0.0, 0.0, 1.0);
 }
 
 /* Ensure grid layout works with TransitionGroup */
@@ -543,18 +565,19 @@ const goToNodeHealth = (uuid: string) => {
     align-items: stretch;
 }
 
-/* Router Card */
+/* Pure MD3 Filled Tonal Card */
 .router-card {
-    border: 1px solid rgba(var(--v-border-color), 0.12);
-    border-radius: 16px;
-    padding: 20px;
+    background-color: rgb(var(--v-theme-surface-container-low));
+    border: 1px solid rgba(var(--v-theme-outline-variant), 0.42);
+    border-radius: 24px;
+    padding: 22px;
     cursor: pointer;
-    transition: all 0.2s cubic-bezier(0.2, 0, 0, 1);
+    transition: background-color 0.2s cubic-bezier(0.2, 0, 0, 1), border-color 0.2s ease;
     position: relative;
 }
 .router-card:hover {
-    border-color: rgb(var(--v-theme-primary));
-    transform: translateY(-2px);
+    background-color: rgb(var(--v-theme-surface-container));
+    border-color: rgba(var(--v-theme-primary), 0.5);
 }
 
 /* Card Header */
@@ -671,11 +694,11 @@ const goToNodeHealth = (uuid: string) => {
     align-items: center;
     gap: 6px;
     padding: 0px 12px;
-    border-radius: 8px;
+    border-radius: 10px;
     font-size: 12px;
     font-weight: 500;
-    transition: all 0.2s cubic-bezier(0.2, 0, 0, 1);
-    border: 1px solid;
+    transition: background-color 0.2s cubic-bezier(0.2, 0, 0, 1), filter 0.2s ease;
+    border: 1px solid transparent;
     min-height: 32px;
 }
 
@@ -688,45 +711,49 @@ const goToNodeHealth = (uuid: string) => {
     white-space: nowrap;
 }
 
-/* Connection badge color variants - using CSS variables for automatic dark mode support */
+/* MD3 Tonal Connection Chips — harmonized with light & dark theme tokens */
 .connection-badge.wireguard {
-    border-color: #52c41a;
-    color: #52c41a;
+    background-color: rgb(var(--v-theme-success-container));
+    color: rgb(var(--v-theme-on-success-container));
 }
 
 .connection-badge.openvpn {
-    border-color: #1890ff;
-    color: #1890ff;
+    background-color: rgb(var(--v-theme-primary-container));
+    color: rgb(var(--v-theme-on-primary-container));
 }
 
 .connection-badge.ipsec {
-    border-color: #ff4d4f;
-    color: #ff4d4f;
+    background-color: rgb(var(--v-theme-error-container));
+    color: rgb(var(--v-theme-on-error-container));
 }
 
 .connection-badge.gre {
-    border-color: #faad14;
-    color: #faad14;
+    background-color: rgb(var(--v-theme-warning-container));
+    color: rgb(var(--v-theme-on-warning-container));
 }
 
 .connection-badge.direct {
-    border-color: #722ed1;
-    color: #722ed1;
+    background-color: rgb(var(--v-theme-tertiary-container));
+    color: rgb(var(--v-theme-on-tertiary-container));
+}
+
+.connection-badge.ix {
+    background-color: rgb(var(--v-theme-primary-container));
+    color: rgb(var(--v-theme-on-primary-container));
 }
 
 .connection-badge.default {
-    border-color: rgba(var(--v-border-color), 0.25);
+    background-color: rgb(var(--v-theme-surface-container-high));
     color: rgb(var(--v-theme-on-surface-variant));
 }
 
 .connection-badge:hover {
-    transform: translateY(-1px);
-    filter: brightness(1.05);
+    filter: brightness(0.96);
 }
 
 /* Metrics Section */
 .metrics-section {
-    margin-bottom: 16px;
+    margin-bottom: 14px;
 }
 
 .metrics-footer {
@@ -734,34 +761,36 @@ const goToNodeHealth = (uuid: string) => {
   align-items: center;
   gap: 8px;
   margin-top: 10px;
-  padding: 8px 12px;
-  border-radius: 10px;
+  padding: 10px 14px;
+  border-radius: 9999px;
+  background: rgb(var(--v-theme-surface-container-high));
   cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.2, 0, 0, 1);
+  transition: background-color 0.2s cubic-bezier(0.2, 0, 0, 1), color 0.2s ease;
   font-size: 13px;
   font-weight: 500;
   color: rgb(var(--v-theme-on-surface-variant));
 }
 .metrics-footer:hover {
-  background: rgba(var(--v-theme-primary), 0.08);
-  color: rgb(var(--v-theme-primary));
+  background: rgb(var(--v-theme-secondary-container));
+  color: rgb(var(--v-theme-on-secondary-container));
 }
 
 /* Description Section */
 .description-section {
-    margin-top: 16px;
+    margin-top: 14px;
 }
 
 .description-divider {
-    margin: 16px 0 12px 0;
+    margin: 14px 0 12px 0;
 }
 
 .description-content {
-    font-size: 14px;
+    font-size: 13.5px;
     line-height: 1.6;
     color: rgb(var(--v-theme-on-surface-variant));
-    padding: 12px;
-    border-radius: 8px;
+    background-color: rgb(var(--v-theme-surface-container-high));
+    padding: 12px 14px;
+    border-radius: 14px;
 }
 
 .description-content:deep(p) {

@@ -15,7 +15,7 @@ See the LICENSE file in the project root for details.
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { showSnackbar, setLoggedInSession, themeName } from '../../common/helper'
+import { showSnackbar, setLoggedInSession, themeName, registerPageTitle } from '../../common/helper'
 import { makeRequest, AuthQueryResponse, AuthRequestResponse, AuthChallengeResponse, AvailableAuthMethod } from '../../common/packetHandler'
 import config from '../../config'
 import OtpInput from '../../components/OtpInput.vue'
@@ -342,6 +342,7 @@ const startOidcLogin = async () => {
 }
 
 onMounted(async () => {
+  registerPageTitle(t('pages.signIn.signIn'))
   const hasToken = !!localStorage.getItem('token')
   if (hasToken) {
     router.replace('/manage')
@@ -352,9 +353,9 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section>
+  <section class="signin-page">
     <v-container class="pa-6 d-flex justify-center">
-      <div style="max-width: 420px; width: 100%;" class="d-flex flex-column">
+      <div style="max-width: 440px; width: 100%;" class="d-flex flex-column">
 
         <div class="step-wrapper">
           <transition name="step" mode="out-in">
@@ -363,9 +364,11 @@ onMounted(async () => {
               <!-- ═══════ Step 1: ASN Query ═══════ -->
               <template v-if="currentStep === 'query'">
                 <div class="text-center mb-6">
-                  <v-icon size="36" color="primary" class="mb-2">mdi-shield-lock-outline</v-icon>
+                  <div class="signin-hero-badge mx-auto mb-3">
+                    <v-icon size="28">mdi-shield-lock-outline</v-icon>
+                  </div>
                   <h1 class="text-h5 font-weight-bold">{{ t('pages.signIn.signInToPeerHub') }}</h1>
-                  <p class="text-body-3 text-medium-emphasis mt-1">{{ t('pages.signIn.authenticateWithDn42') }}</p>
+                  <p class="text-body-2 text-medium-emphasis mt-1">{{ t('pages.signIn.authenticateWithDn42') }}</p>
                 </div>
 
                 <v-alert type="info" variant="tonal" rounded="xl" class="mb-6"
@@ -424,7 +427,7 @@ onMounted(async () => {
                       {{ t('pages.signIn.authWithKioubit') }}
                     </v-btn>
                   </form>
-                  <v-btn v-if="config.openAuthOptions.enableOidc && !!config.oidc.clientId" color="secondary" variant="tonal" rounded="xl" size="large" class="text-none" style="width: 100%;" @click="startOidcLogin">
+                  <v-btn v-if="config.openAuthOptions.enableOidc" color="secondary" variant="tonal" rounded="xl" size="large" class="text-none" style="width: 100%;" @click="startOidcLogin">
                     <v-img src="https://auth.iedon.net/static/img/logo.svg" width="20" height="20" class="mr-2" />
                     {{ t('pages.signIn.authWithOidc') }}
                   </v-btn>
@@ -706,9 +709,20 @@ onMounted(async () => {
 </template>
 
 <style>
+.signin-hero-badge {
+  width: 60px;
+  height: 60px;
+  border-radius: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: rgb(var(--v-theme-primary-container));
+  color: rgb(var(--v-theme-on-primary-container));
+}
+
 .step-enter-active,
 .step-leave-active {
-  transition: opacity 0.2s ease, transform 0.2s ease;
+  transition: opacity 0.22s cubic-bezier(0.2, 0, 0, 1), transform 0.22s cubic-bezier(0.2, 0, 0, 1);
 }
 
 .step-enter-from {

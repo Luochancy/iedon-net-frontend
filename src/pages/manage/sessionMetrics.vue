@@ -6,7 +6,7 @@ Copyright (C) 2024 iEdon
 Copyright (C) 2026 Luochancy
 
 This file is part of a project derived from iedon-net-frontend.
-Modified by Luochancy on 2026-06.
+Modified by Luochancy on 2026-12.
 
 Licensed under the GNU General Public License v3.0.
 See the LICENSE file in the project root for details.
@@ -29,6 +29,7 @@ import {
     GetCurrentSessionResponse, RoutingPolicy, SessionStatus, BGPMetric
 } from '../../common/packetHandler'
 import RouterLocationAvatar from '../../components/RouterLocationAvatar.vue'
+import { getLinkTypeDisplayLabel } from '../../common/linkType'
 import config from '../../config'
 
 //@ts-ignore
@@ -48,7 +49,10 @@ const route = useRoute()
 // =============================================================================
 // STATE
 // =============================================================================
+type WorkbenchTab = 'charts' | 'config' | 'tables'
+
 const loading = ref(true)
+const refreshing = ref(false)
 const sessionId = route.params.sessionId as string
 const routerId = route.params.routerId as string
 
@@ -56,12 +60,13 @@ const sessionMetrics: Ref<SessionMetric | null> = ref(null)
 const routerInfo: Ref<RouterMetadata | null> = ref(null)
 const sessionMetadata: Ref<CurrentSessionMetadata | null> = ref(null)
 
+const activeSectionTab = ref<WorkbenchTab>('charts')
+const hasAutoSelectedTab = ref(false)
+
 const cardRef = ref<HTMLElement>()
-const detailsSection = ref<HTMLElement>()
 const rttChartSection = ref<HTMLElement>()
 const bgpChartsSection = ref<HTMLElement>()
 const interfaceChartSection = ref<HTMLElement>()
-const activeTabKey = ref('interface-details')
 
 const countdownSeconds = ref(0)
 let countdownInterval: number | null = null
@@ -123,12 +128,13 @@ const getLatestMetrics = computed(() => {
 
 const rttDisplayValue = computed(() => {
     const v = getLatestMetrics.value?.rtt?.current
-    if (v === undefined || v === null) return '0'
+    if (v === undefined || v === null) return '—'
     if (v === -1) return t('pages.metrics.timeout')
-    return v.toString()
+    return String(v)
 })
 
 const rttIsTimeout = computed(() => rttDisplayValue.value === t('pages.metrics.timeout'))
+const rttHasNumericValue = computed(() => !rttIsTimeout.value && rttDisplayValue.value !== '—')
 
 const rttLossDisplayValue = computed(() => {
     const loss = getLatestMetrics.value?.rtt?.loss
@@ -167,11 +173,11 @@ const hasAnyInterfaceData = computed(() => {
 
 const hasAnyBgpData = computed(() => !!sessionMetrics.value?.bgp?.length)
 
-const PROBE_STATUS_COLORS: Record<ProbeStatusKey, string> = {
-    testedOk: '#52c41a',
-    noRouting: '#ff4d4f',
-    nat: '#faad14',
-    notAvailable: '#d9d9d9',
+const PROBE_STATUS_META: Record<ProbeStatusKey, { color: string; icon: string }> = {
+    testedOk: { color: 'success', icon: 'mdi-check-circle-outline' },
+    noRouting: { color: 'error', icon: 'mdi-close-circle-outline' },
+    nat: { color: 'warning', icon: 'mdi-alert-outline' },
+    notAvailable: { color: 'default', icon: 'mdi-help-circle-outline' },
 }
 
 const probeStatusDisplay = computed(() => {
@@ -180,21 +186,63 @@ const probeStatusDisplay = computed(() => {
         ...status,
         label: t(`pages.metrics.probeStatus.labels.${status.key}`),
         description: t(`pages.metrics.probeStatus.descriptions.${status.key}`),
-        color: PROBE_STATUS_COLORS[status.key],
+        color: PROBE_STATUS_META[status.key].color,
+        icon: PROBE_STATUS_META[status.key].icon,
     }))
 })
 
+const KNOWN_BGP_STATES = new Set([
+    'Close', 'Established', 'Idle', 'Active', 'Connect',
+    'Open', 'OpenSent', 'OpenConfirm', 'Error', 'No', 'Unknown',
+])
+
+const bgpStateOf = (info?: string) => {
+    const word = (info || '').trim().split(/\s+/)[0].replace(/[^A-Za-z]+$/, '')
+    return KNOWN_BGP_STATES.has(word) ? word : 'Unknown'
+}
+
+const bgpSummaryList = computed(() => {
+    return (sessionMetrics.value?.bgp || []).map((s, idx) => {
+        const name = s.name?.toLowerCase() || ''
+        const family = name.includes('v4') ? 'IPv4' : name.includes('v6') ? 'IPv6' : s.name ? 'MP-BGP' : 'BGP'
+        const established = !!s.info?.includes('Established')
+        const stateKey = bgpStateOf(s.info)
+        return {
+            key: `${idx}-${s.name}`,
+            name: s.name,
+            family,
+            established,
+            label: t(`pages.metrics.bgpStatus['${stateKey}']`),
+            tone: established ? 'success' : (s.info && s.info !== 'Unknown' ? 'error' : 'warning'),
+        }
+    })
+})
+
+const allBgpEstablished = computed(() =>
+    bgpSummaryList.value.length > 0 && bgpSummaryList.value.every(s => s.established)
+)
+
+const anyBgpError = computed(() =>
+    bgpSummaryList.value.some(s => !s.established)
+)
+
 // =============================================================================
-// INFO FIELDS - described as data, rendered by one v-for
+// INFO FIELDS & PEER ADDRESSES
 // =============================================================================
 interface InfoField {
     label: string
-    value?: string
-    pair?: { server: string; user: string }
+    value: string
     copy?: string
     title?: string
     mono?: boolean
     full?: boolean
+}
+
+interface IpPairField {
+    key: string
+    label: string
+    server: string
+    user: string
 }
 
 const getRoutingPolicyName = (policy: RoutingPolicy) => ({
@@ -218,14 +266,14 @@ const sessionFields = computed<InfoField[]>(() => {
     const meta = sessionMetadata.value
     if (!meta) return []
 
-    const metricsTimestamp = sessionMetrics.value
-        ? new Date(sessionMetrics.value.timestamp * 1000 || Date.now()).toISOString()
+    const metricsTimestamp = sessionMetrics.value?.timestamp
+        ? new Date(sessionMetrics.value.timestamp * 1000).toISOString()
         : null
 
     const fields: InfoField[] = [
         { label: t('pages.metrics.sessionId'), value: sessionId, copy: sessionId, mono: true, full: true },
-        { label: t('pages.manage.session.asn'), value: String(meta.asn) },
-        { label: t('pages.metrics.interaceType'), value: t(`pages.peering.${meta.type}`) },
+        { label: t('pages.manage.session.asn'), value: `AS${meta.asn}`, copy: `AS${meta.asn}`, mono: true },
+        { label: t('pages.metrics.interaceType'), value: getLinkTypeDisplayLabel(t, meta.type, routerInfo.value, meta.data) },
         {
             label: t('pages.metrics.interfaceName'),
             value: meta.interface || t('pages.metrics.notAvailable'),
@@ -234,10 +282,10 @@ const sessionFields = computed<InfoField[]>(() => {
         },
     ]
 
-    if (meta.mtu) fields.push({ label: t('pages.metrics.mtu'), value: String(meta.mtu) })
+    if (meta.mtu) fields.push({ label: t('pages.metrics.mtu'), value: String(meta.mtu), mono: true })
     fields.push({ label: t('pages.metrics.routingPolicy'), value: getRoutingPolicyName(meta.policy) })
     if (meta.extensions) {
-        fields.push({ label: t('pages.metrics.bgpExtensions'), value: formatBgpExtensions(meta.extensions) })
+        fields.push({ label: t('pages.metrics.bgpExtensions'), value: formatBgpExtensions(meta.extensions), full: true })
     }
 
     fields.push(
@@ -253,7 +301,7 @@ const sessionFields = computed<InfoField[]>(() => {
         },
         {
             label: t('pages.metrics.lastUpdated'),
-            value: metricsTimestamp ? formatRelativeTime(metricsTimestamp, t) : t('pages.metrics.loading'),
+            value: metricsTimestamp ? formatRelativeTime(metricsTimestamp, t) : t('pages.metrics.noData'),
             title: metricsTimestamp ? formatDate(metricsTimestamp) : '',
         },
     )
@@ -261,152 +309,51 @@ const sessionFields = computed<InfoField[]>(() => {
     return fields
 })
 
-const makeIpField = (label: string, serverIp?: string | null, userIp?: string | null): InfoField | null => {
-    const server = serverIp || ''
-    const user = userIp || ''
-    if (!server && !user) return null
-    if (server && user) {
-        return { label, pair: { server, user }, copy: `${server} ↔ ${user}`, mono: true, full: true }
-    }
-    return { label, value: server || user, copy: server || user, mono: true }
-}
-
-const networkFields = computed<InfoField[]>(() => {
+const networkPairs = computed<IpPairField[]>(() => {
     const r = routerInfo.value
     const m = sessionMetadata.value
-    return [
-        makeIpField(t('pages.metrics.ipv4Address'), r?.ipv4, m?.ipv4),
-        makeIpField(t('pages.metrics.ipv6Address'), r?.ipv6, m?.ipv6),
-        makeIpField(t('pages.metrics.ipv6LinkLocal'), r?.ipv6LinkLocal, m?.ipv6LinkLocal),
-    ].filter((f): f is InfoField => f !== null)
-})
-
-const KNOWN_BGP_STATES = new Set([
-    'Close', 'Established', 'Idle', 'Active', 'Connect',
-    'Open', 'OpenSent', 'OpenConfirm', 'Error', 'No', 'Unknown',
-])
-
-// BIRD reports states we hold no translation for; vue-i18n would otherwise
-// render the lookup key verbatim.
-const bgpStateOf = (info?: string) => {
-    const word = (info || '').trim().split(/\s+/)[0].replace(/[^A-Za-z]+$/, '')
-    return KNOWN_BGP_STATES.has(word) ? word : 'Unknown'
-}
-
-// =============================================================================
-// STAT STRIP
-//
-// One compact row answering "is this session healthy, and how much is it
-// moving?" before any configuration detail. Paired values (in/out, tx/rx) live
-// in a single stat instead of a card each, so seven numbers read at a glance
-// rather than filling six equally-weighted tiles.
-// =============================================================================
-interface Stat {
-    key: string
-    label: string
-    value: string
-    unit?: string
-    /** Secondary half of a paired reading, e.g. the "out" of an in/out figure. */
-    alt?: string
-    altUnit?: string
-    tone?: 'success' | 'error'
-    onClick?: () => void
-}
-
-const stats = computed<Stat[]>(() => {
-    const m = getLatestMetrics.value
-    if (!m) return []
-
-    const list: Stat[] = []
-
-    // Health first: BGP state per session, then latency.
-    for (const [index, s] of (sessionMetrics.value?.bgp || []).entries()) {
-        const name = s.name?.toLowerCase() || ''
-        const family = name.includes('v4') ? 'IPv4' : name.includes('v6') ? 'IPv6' : s.name ? 'MP-BGP' : ''
-        const established = !!s.info?.includes('Established')
-        list.push({
-            key: `bgp-state-${index}`,
-            label: family ? `${t('pages.metrics.bgpSession')} · ${family}` : t('pages.metrics.bgpSession'),
-            value: t(`pages.metrics.bgpStatus['${bgpStateOf(s.info)}']`),
-            tone: established ? 'success' : (s.info && s.info !== 'Unknown' ? 'error' : undefined),
-            onClick: scrollToBgpDetails,
-        })
+    const pairs: IpPairField[] = []
+    if (r?.ipv4 || m?.ipv4) {
+        pairs.push({ key: 'ipv4', label: t('pages.metrics.ipv4Address'), server: r?.ipv4 || '', user: m?.ipv4 || '' })
     }
+    if (r?.ipv6 || m?.ipv6) {
+        pairs.push({ key: 'ipv6', label: t('pages.metrics.ipv6Address'), server: r?.ipv6 || '', user: m?.ipv6 || '' })
+    }
+    if (r?.ipv6LinkLocal || m?.ipv6LinkLocal) {
+        pairs.push({ key: 'ipv6ll', label: t('pages.metrics.ipv6LinkLocal'), server: r?.ipv6LinkLocal || '', user: m?.ipv6LinkLocal || '' })
+    }
+    return pairs
+})
 
-    list.push({
-        key: 'rtt',
-        label: t('pages.metrics.currentRtt'),
-        value: rttDisplayValue.value,
-        unit: rttIsTimeout.value ? undefined : 'ms',
-        tone: rttIsTimeout.value ? 'error' : undefined,
-        onClick: scrollToRttChart,
-    })
-
-    list.push({
-        key: 'loss',
-        label: t('pages.metrics.packetLoss'),
-        value: rttLossDisplayValue.value,
-        unit: '%',
-        tone: Number(rttLossDisplayValue.value) > 0 ? 'error' : undefined,
-        onClick: scrollToRttChart,
-    })
-
-    // Then throughput.
-    list.push(
-        {
-            key: 'routes-v4',
-            label: `${t('pages.metrics.interfaceIPv4')} · ${t('pages.metrics.routes')}`,
-            value: String(m.bgp?.routes?.ipv4?.imported?.current ?? 0),
-            alt: String(m.bgp?.routes?.ipv4?.exported?.current ?? 0),
-            onClick: scrollToBgpCharts,
-        },
-        {
-            key: 'routes-v6',
-            label: `${t('pages.metrics.interfaceIPv6')} · ${t('pages.metrics.routes')}`,
-            value: String(m.bgp?.routes?.ipv6?.imported?.current ?? 0),
-            alt: String(m.bgp?.routes?.ipv6?.exported?.current ?? 0),
-            onClick: scrollToBgpCharts,
-        },
-        {
-            key: 'traffic-current',
-            label: t('pages.metrics.currentRates'),
-            value: formatBytes(m.interface?.traffic?.current?.[1] || 0),
-            unit: '/s',
-            alt: formatBytes(m.interface?.traffic?.current?.[0] || 0),
-            altUnit: '/s',
-            onClick: scrollToInterfaceChart,
-        },
-        {
-            key: 'traffic-total',
-            label: t('pages.metrics.trafficTotal'),
-            value: formatBytes(m.interface?.traffic?.total?.[1] || 0),
-            alt: formatBytes(m.interface?.traffic?.total?.[0] || 0),
-            onClick: scrollToInterfaceChart,
-        },
-    )
-
-    return list
+const metricsUpdatedAgo = computed(() => {
+    if (!sessionMetrics.value?.timestamp) return ''
+    return formatRelativeTime(new Date(sessionMetrics.value.timestamp * 1000).toISOString(), t)
 })
 
 // =============================================================================
-// CHARTS - one builder, four configurations
+// CHARTS — Pure MD3 Harmonized Dual-Series ECharts
 // =============================================================================
-const chartInk = computed(() => (isDark.value ? '#ffffff' : '#333333'))
-
-const chartBase = computed(() => ({
-    // Transparent so the surrounding card provides the surface colour in both themes.
-    backgroundColor: 'transparent',
-    textStyle: { color: chartInk.value },
-    grid: { left: '5%', right: '5%', bottom: '10%', top: '12%' },
-    toolbox: { feature: { saveAsImage: {}, dataZoom: { yAxisIndex: 'none' } } },
+const chartInk = computed(() => (isDark.value ? '#b6c5ce' : '#4a565d'))
+const chartSplitLine = computed(() => (isDark.value ? 'rgba(182, 197, 206, 0.12)' : 'rgba(65, 76, 82, 0.1)'))
+const chartTooltipTheme = computed(() => ({
+    backgroundColor: isDark.value ? '#1b262d' : '#ffffff',
+    borderColor: isDark.value ? 'rgba(182, 197, 206, 0.22)' : 'rgba(65, 76, 82, 0.16)',
+    borderWidth: 1,
+    padding: [10, 14],
+    textStyle: { color: isDark.value ? '#e2eef4' : '#181c1e', fontSize: 12 },
 }))
 
-const timeAxis = (timestamps: string[]) => ({
-    type: 'category',
-    boundaryGap: false,
-    data: timestamps,
-    axisLabel: { color: chartInk.value },
-})
+const formatShortTimeAxis = (timestampsMs: number[]) => {
+    if (timestampsMs.length === 0) return []
+    const spanHours = (timestampsMs[timestampsMs.length - 1] - timestampsMs[0]) / 3600_000
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return timestampsMs.map(ms => {
+        const d = new Date(ms)
+        const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+        if (spanHours > 24) return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${hm}`
+        return hm
+    })
+}
 
 const gradient = (from: string, to: string) => ({
     type: 'linear',
@@ -414,57 +361,138 @@ const gradient = (from: string, to: string) => ({
     colorStops: [{ offset: 0, color: from }, { offset: 1, color: to }],
 })
 
-interface BgpChartSpec {
-    key: string
-    family: 'ipv4' | 'ipv6'
-    dir: 'imported' | 'exported'
-    color: string
-    fade: string
-    titleKey: string
-}
+const chartBase = computed(() => ({
+    backgroundColor: 'transparent',
+    textStyle: { color: chartInk.value },
+    grid: { left: 10, right: 14, bottom: 8, top: 18, containLabel: true },
+}))
 
-const BGP_CHART_SPECS: BgpChartSpec[] = [
-    { key: 'v4-in', family: 'ipv4', dir: 'imported', color: '#52c41a', fade: 'rgba(82, 196, 26, 0.1)', titleKey: 'routesReceivedIPv4' },
-    { key: 'v4-out', family: 'ipv4', dir: 'exported', color: '#1890ff', fade: 'rgba(24, 144, 255, 0.1)', titleKey: 'routesAdvertisedIPv4' },
-    { key: 'v6-in', family: 'ipv6', dir: 'imported', color: '#faad14', fade: 'rgba(250, 173, 20, 0.1)', titleKey: 'routesReceivedIPv6' },
-    { key: 'v6-out', family: 'ipv6', dir: 'exported', color: '#ff8787', fade: 'rgba(255, 135, 135, 0.1)', titleKey: 'routesAdvertisedIPv6' },
-]
-
-const bgpCharts = computed(() => {
+// Combined dual-series BGP route charts (one per address family: IPv4 / IPv6)
+const bgpFamilyCharts = computed(() => {
     const sessions = sessionMetrics.value?.bgp
     if (!sessions?.length) return []
 
-    return BGP_CHART_SPECS.flatMap(spec => {
-        const session = sessions.find(s =>
-            BGP_TYPE_MATCHES(s.type, spec.family) &&
-            (s.routes?.[spec.family]?.[spec.dir]?.metric?.length ?? 0) > 0
-        )
-        const metric = session?.routes?.[spec.family]?.[spec.dir]?.metric
-        if (!metric?.length) return []
+    const families: Array<{
+        family: 'ipv4' | 'ipv6'
+        title: string
+        inColor: string
+        outColor: string
+        inFade: string
+        outFade: string
+    }> = [
+        {
+            family: 'ipv4',
+            title: t('pages.metrics.routesIPv4'),
+            inColor: isDark.value ? '#6dd58c' : '#1b7a3d',
+            outColor: isDark.value ? '#6cd2fa' : '#1a94bc',
+            inFade: isDark.value ? 'rgba(109, 213, 140, 0.03)' : 'rgba(27, 122, 61, 0.03)',
+            outFade: isDark.value ? 'rgba(108, 210, 250, 0.03)' : 'rgba(26, 148, 188, 0.03)',
+        },
+        {
+            family: 'ipv6',
+            title: t('pages.metrics.routesIPv6'),
+            inColor: isDark.value ? '#f5c156' : '#c47f17',
+            outColor: isDark.value ? '#ffb2b9' : '#c0616b',
+            inFade: isDark.value ? 'rgba(245, 193, 86, 0.03)' : 'rgba(196, 127, 23, 0.03)',
+            outFade: isDark.value ? 'rgba(255, 178, 185, 0.03)' : 'rgba(192, 97, 107, 0.03)',
+        },
+    ]
 
-        const title = t(`pages.metrics.${spec.titleKey}`)
-        const timestamps = metric.map(([ts]: [number, number]) => new Date(ts * 1000).toLocaleString())
-        const values = metric.map(([, v]: [number, number]) => v)
+    return families.flatMap(spec => {
+        const inSession = sessions.find(s =>
+            BGP_TYPE_MATCHES(s.type, spec.family) && (s.routes?.[spec.family]?.imported?.metric?.length ?? 0) > 0
+        )
+        const outSession = sessions.find(s =>
+            BGP_TYPE_MATCHES(s.type, spec.family) && (s.routes?.[spec.family]?.exported?.metric?.length ?? 0) > 0
+        )
+        const inMetric = inSession?.routes?.[spec.family]?.imported?.metric || []
+        const outMetric = outSession?.routes?.[spec.family]?.exported?.metric || []
+        if (!inMetric.length && !outMetric.length) return []
+
+        // Merge timestamps cleanly into a sorted timeline
+        const tsSet = new Set<number>()
+        inMetric.forEach(([ts]: [number, number]) => tsSet.add(ts))
+        outMetric.forEach(([ts]: [number, number]) => tsSet.add(ts))
+        const sortedTs = Array.from(tsSet).sort((a, b) => a - b)
+
+        const inMap = new Map(inMetric.map(([ts, v]: [number, number]) => [ts, v]))
+        const outMap = new Map(outMetric.map(([ts, v]: [number, number]) => [ts, v]))
+        const fullLabels = sortedTs.map(ts => new Date(ts * 1000).toLocaleString())
+        const shortLabels = formatShortTimeAxis(sortedTs.map(ts => ts * 1000))
+
+        const series: any[] = []
+        if (inMetric.length) {
+            series.push({
+                name: t('pages.metrics.received'),
+                type: 'line',
+                smooth: true,
+                showSymbol: false,
+                connectNulls: true,
+                lineStyle: { width: 2.4 },
+                areaStyle: { opacity: 0.22, color: gradient(spec.inColor, spec.inFade) },
+                itemStyle: { color: spec.inColor },
+                data: sortedTs.map(ts => inMap.get(ts) ?? null),
+            })
+        }
+        if (outMetric.length) {
+            series.push({
+                name: t('pages.metrics.advertised'),
+                type: 'line',
+                smooth: true,
+                showSymbol: false,
+                connectNulls: true,
+                lineStyle: { width: 2.4 },
+                areaStyle: { opacity: 0.16, color: gradient(spec.outColor, spec.outFade) },
+                itemStyle: { color: spec.outColor },
+                data: sortedTs.map(ts => outMap.get(ts) ?? null),
+            })
+        }
+
+        const currentIn = inSession?.routes?.[spec.family]?.imported?.current ?? (inMetric.length ? inMetric[inMetric.length - 1][1] : 0)
+        const currentOut = outSession?.routes?.[spec.family]?.exported?.current ?? (outMetric.length ? outMetric[outMetric.length - 1][1] : 0)
 
         return [{
-            key: spec.key,
-            title,
+            key: spec.family,
+            title: spec.title,
+            inColor: spec.inColor,
+            outColor: spec.outColor,
+            currentIn,
+            currentOut,
+            hasIn: inMetric.length > 0,
+            hasOut: outMetric.length > 0,
             option: {
                 ...chartBase.value,
-                tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
-                xAxis: timeAxis(timestamps),
-                yAxis: { type: 'value', axisLabel: { color: chartInk.value }, scale: true, splitNumber: 5 },
-                series: [{
-                    name: title,
-                    type: 'line',
-                    smooth: true,
-                    symbol: 'circle',
-                    symbolSize: 6,
-                    lineStyle: { width: 3 },
-                    areaStyle: { opacity: 0.3, color: gradient(spec.color, spec.fade) },
-                    data: values,
-                    itemStyle: { color: spec.color },
-                }],
+                tooltip: {
+                    trigger: 'axis',
+                    axisPointer: { type: 'line' },
+                    ...chartTooltipTheme.value,
+                    formatter: (params: any) => {
+                        if (!Array.isArray(params) || !params.length) return ''
+                        const idx = params[0].dataIndex
+                        let html = `<div style="font-weight:600;margin-bottom:4px;">${fullLabels[idx] || params[0].axisValue}</div>`
+                        params.forEach((p: any) => {
+                            const val = p.value == null ? '—' : new Intl.NumberFormat().format(p.value)
+                            html += `<div style="margin-top:3px;">${p.marker} ${p.seriesName}: <strong>${val}</strong></div>`
+                        })
+                        return html
+                    },
+                },
+                xAxis: {
+                    type: 'category',
+                    boundaryGap: false,
+                    data: shortLabels,
+                    axisLine: { lineStyle: { color: chartSplitLine.value } },
+                    axisTick: { show: false },
+                    axisLabel: { color: chartInk.value, fontSize: 11 },
+                },
+                yAxis: {
+                    type: 'value',
+                    scale: true,
+                    splitNumber: 4,
+                    axisLabel: { color: chartInk.value, fontSize: 11 },
+                    splitLine: { lineStyle: { color: chartSplitLine.value, type: 'dashed' } },
+                },
+                series,
             },
         }]
     })
@@ -472,42 +500,67 @@ const bgpCharts = computed(() => {
 
 const hasInterfaceChart = computed(() => !!sessionMetrics.value?.interface?.traffic?.metric?.length)
 const hasRttChart = computed(() => !!sessionMetrics.value?.rtt?.metric?.length)
+const hasAnyCharts = computed(() => hasInterfaceChart.value || hasRttChart.value || bgpFamilyCharts.value.length > 0)
+
+const rttStats = computed(() => {
+    const metric = sessionMetrics.value?.rtt?.metric
+    if (!metric?.length) return null
+    const valid = metric.map(([, v]: [number, number]) => v).filter(v => v >= 0)
+    if (!valid.length) return null
+    const min = Math.min(...valid)
+    const max = Math.max(...valid)
+    const avg = valid.reduce((a, b) => a + b, 0) / valid.length
+    return { min, avg, max }
+})
 
 const interfaceMetricsOption = computed(() => {
     const traffic = sessionMetrics.value?.interface?.traffic
-    if (!traffic?.metric) return {}
+    if (!traffic?.metric?.length) return {}
 
-    const timestamps: string[] = []
+    const tsMs: number[] = []
+    const fullLabels: string[] = []
     const txBytes: number[] = []
     const rxBytes: number[] = []
-    // Metric rows are [timestamp, tx, rx]; RX is mirrored below the axis.
     traffic.metric.forEach(([ts, tx, rx]: [number, number, number]) => {
-        timestamps.push(new Date(ts * 1000).toLocaleString())
+        tsMs.push(ts * 1000)
+        fullLabels.push(new Date(ts * 1000).toLocaleString())
         txBytes.push(tx)
         rxBytes.push(-rx)
     })
+
+    const txColor = isDark.value ? '#6cd2fa' : '#1a94bc'
+    const rxColor = isDark.value ? '#ffb2b9' : '#c0616b'
 
     return {
         ...chartBase.value,
         tooltip: {
             trigger: 'axis',
-            axisPointer: { type: 'cross' },
+            axisPointer: { type: 'line' },
+            ...chartTooltipTheme.value,
             formatter: (params: any) => {
-                if (!Array.isArray(params) || params.length === 0) return ''
-                let html = `<div style="margin:0;line-height:1;">${params[0].axisValue}</div>`
+                if (!Array.isArray(params) || !params.length) return ''
+                const idx = params[0].dataIndex
+                let html = `<div style="font-weight:600;margin-bottom:4px;">${fullLabels[idx] || params[0].axisValue}</div>`
                 params.forEach((p: any) => {
-                    html += `<div style="margin:5px 0 0;line-height:1;">` +
-                        `<span style="display:inline-block;margin-right:4px;border-radius:10px;width:10px;height:10px;background-color:${p.color};"></span>` +
-                        `${p.seriesName}: ${formatBytes(Math.abs(p.value))}/s</div>`
+                    html += `<div style="margin-top:3px;">${p.marker} ${p.seriesName}: <strong>${formatBytes(Math.abs(p.value))}/s</strong></div>`
                 })
                 return html
             },
         },
-        xAxis: timeAxis(timestamps),
+        xAxis: {
+            type: 'category',
+            boundaryGap: false,
+            data: formatShortTimeAxis(tsMs),
+            axisLine: { lineStyle: { color: chartSplitLine.value } },
+            axisTick: { show: false },
+            axisLabel: { color: chartInk.value, fontSize: 11 },
+        },
         yAxis: {
             type: 'value',
+            splitNumber: 5,
             axisLabel: {
                 color: chartInk.value,
+                fontSize: 11,
                 formatter: (value: number) => {
                     const v = Math.abs(value)
                     if (v === 0) return '0'
@@ -517,23 +570,22 @@ const interfaceMetricsOption = computed(() => {
                     return `${(v / 1024 ** 3).toFixed(2)}GB/s`
                 },
             },
-            splitLine: { lineStyle: { color: isDark.value ? '#444444' : '#e8e8e8' } },
-            splitNumber: 6,
+            splitLine: { lineStyle: { color: chartSplitLine.value, type: 'dashed' } },
         },
         series: [
             {
-                name: 'TX', type: 'line', smooth: true, symbol: 'circle', symbolSize: 4,
-                lineStyle: { width: 2 },
-                areaStyle: { opacity: 0.4, color: gradient('#1890ff', 'rgba(24, 144, 255, 0.1)') },
+                name: 'TX', type: 'line', smooth: true, showSymbol: false,
+                lineStyle: { width: 2.2 },
+                areaStyle: { opacity: 0.28, color: gradient(txColor, 'rgba(26, 148, 188, 0.02)') },
                 data: txBytes,
-                itemStyle: { color: '#1890ff' },
+                itemStyle: { color: txColor },
             },
             {
-                name: 'RX', type: 'line', smooth: true, symbol: 'circle', symbolSize: 4,
-                lineStyle: { width: 2 },
-                areaStyle: { opacity: 0.4, color: gradient('rgba(255, 77, 79, 0.1)', '#ff4d4f') },
+                name: 'RX', type: 'line', smooth: true, showSymbol: false,
+                lineStyle: { width: 2.2 },
+                areaStyle: { opacity: 0.28, color: gradient('rgba(192, 97, 107, 0.02)', rxColor) },
                 data: rxBytes,
-                itemStyle: { color: '#ff4d4f' },
+                itemStyle: { color: rxColor },
             },
         ],
     }
@@ -541,40 +593,60 @@ const interfaceMetricsOption = computed(() => {
 
 const rttMetricsOption = computed(() => {
     const metric = sessionMetrics.value?.rtt?.metric
-    if (!metric) return {}
+    if (!metric?.length) return {}
 
-    const timestamps = metric.map(([ts]: [number, number]) => new Date(ts * 1000).toLocaleString())
-    const values = metric.map(([, v]: [number, number]) => v)
+    const tsMs = metric.map(([ts]: [number, number]) => ts * 1000)
+    const fullLabels = tsMs.map(ms => new Date(ms).toLocaleString())
+    // Map -1 timeouts to null so the line breaks cleanly instead of dipping negative
+    const values = metric.map(([, v]: [number, number]) => (v < 0 ? null : v))
+    const rttColor = isDark.value ? '#6cd2fa' : '#1a94bc'
 
     return {
         ...chartBase.value,
         tooltip: {
             trigger: 'axis',
-            axisPointer: { type: 'cross' },
+            axisPointer: { type: 'line' },
+            ...chartTooltipTheme.value,
             formatter: (params: any) => {
-                if (!Array.isArray(params) || params.length === 0) return ''
-                let html = `${params[0].axisValue}<br/>`
+                if (!Array.isArray(params) || !params.length) return ''
+                const idx = params[0].dataIndex
+                let html = `<div style="font-weight:600;margin-bottom:4px;">${fullLabels[idx] || params[0].axisValue}</div>`
                 params.forEach((item: any) => {
-                    const shown = item.value === -1 ? t('pages.metrics.timeout') : `${item.value}ms`
-                    html += `${item.marker} ${item.seriesName}: ${shown}<br/>`
+                    const shown = item.value == null ? t('pages.metrics.timeout') : `${item.value} ms`
+                    html += `<div style="margin-top:3px;">${item.marker} ${item.seriesName}: <strong>${shown}</strong></div>`
                 })
                 return html
             },
         },
-        xAxis: timeAxis(timestamps),
+        xAxis: {
+            type: 'category',
+            boundaryGap: false,
+            data: formatShortTimeAxis(tsMs),
+            axisLine: { lineStyle: { color: chartSplitLine.value } },
+            axisTick: { show: false },
+            axisLabel: { color: chartInk.value, fontSize: 11 },
+        },
         yAxis: {
             type: 'value',
-            name: `${t('pages.metrics.rtt')} (ms)`,
-            axisLabel: { color: chartInk.value },
             scale: true,
-            splitNumber: 5,
+            splitNumber: 4,
+            axisLabel: {
+                color: chartInk.value,
+                fontSize: 11,
+                formatter: (v: number) => `${v}ms`,
+            },
+            splitLine: { lineStyle: { color: chartSplitLine.value, type: 'dashed' } },
         },
         series: [{
             name: t('pages.metrics.rtt'),
             type: 'line',
             smooth: true,
+            showSymbol: false,
+            connectNulls: false,
+            lineStyle: { width: 2.4 },
+            areaStyle: { opacity: 0.24, color: gradient(rttColor, 'rgba(26, 148, 188, 0.02)') },
             data: values,
-            itemStyle: { color: '#722ed1' },
+            itemStyle: { color: rttColor },
         }],
     }
 })
@@ -584,12 +656,12 @@ const rttMetricsOption = computed(() => {
 // =============================================================================
 const interfaceHeaders = computed(() => {
     const all = [
-        { title: t('pages.metrics.interfaceIPv4'), key: 'ipv4', width: 120 },
-        { title: t('pages.metrics.interfaceIPv6'), key: 'ipv6', width: 150 },
-        { title: t('pages.metrics.interfaceIPv6LinkLocal'), key: 'ipv6LinkLocal', width: 180 },
-        { title: t('pages.metrics.interfaceMTU'), key: 'mtu', width: 80 },
-        { title: t('pages.metrics.interfaceStatus'), key: 'status', width: 100 },
-        { title: t('pages.metrics.currentRates'), key: 'currentRates', width: 200, sortable: false },
+        { title: t('pages.metrics.interfaceIPv4'), key: 'ipv4' },
+        { title: t('pages.metrics.interfaceIPv6'), key: 'ipv6' },
+        { title: t('pages.metrics.interfaceIPv6LinkLocal'), key: 'ipv6LinkLocal' },
+        { title: t('pages.metrics.interfaceMTU'), key: 'mtu' },
+        { title: t('pages.metrics.interfaceStatus'), key: 'status' },
+        { title: t('pages.metrics.currentRates'), key: 'currentRates', sortable: false },
     ]
     const iface = getLatestMetrics.value?.interface
     if (!iface) return all
@@ -597,34 +669,36 @@ const interfaceHeaders = computed(() => {
 })
 
 const bgpHeaders = computed(() => [
-    { title: t('pages.metrics.bgpPeerName'), key: 'name', width: 150 },
-    { title: t('pages.metrics.bgpState'), key: 'state', width: 100 },
-    { title: t('pages.metrics.bgpSince'), key: 'since', width: 160 },
-    { title: t('pages.metrics.bgpSession'), key: 'info', width: 200 },
-    { title: t('pages.metrics.routesReceivedIPv4'), key: 'routes.ipv4.imported.current', width: 140, sortable: false },
-    { title: t('pages.metrics.routesAdvertisedIPv4'), key: 'routes.ipv4.exported.current', width: 140, sortable: false },
-    { title: t('pages.metrics.routesReceivedIPv6'), key: 'routes.ipv6.imported.current', width: 140, sortable: false },
-    { title: t('pages.metrics.routesAdvertisedIPv6'), key: 'routes.ipv6.exported.current', width: 140, sortable: false },
+    { title: t('pages.metrics.bgpPeerName'), key: 'name' },
+    { title: t('pages.metrics.bgpState'), key: 'state' },
+    { title: t('pages.metrics.bgpSince'), key: 'since' },
+    { title: t('pages.metrics.bgpSession'), key: 'info' },
+    { title: t('pages.metrics.routesReceivedIPv4'), key: 'routes.ipv4.imported.current', sortable: false },
+    { title: t('pages.metrics.routesAdvertisedIPv4'), key: 'routes.ipv4.exported.current', sortable: false },
+    { title: t('pages.metrics.routesReceivedIPv6'), key: 'routes.ipv6.imported.current', sortable: false },
+    { title: t('pages.metrics.routesAdvertisedIPv6'), key: 'routes.ipv6.exported.current', sortable: false },
 ])
 
 const formatNumber = (num: number) => new Intl.NumberFormat().format(num)
 
 // =============================================================================
-// ACTIONS
+// NAVIGATION & ACTIONS
 // =============================================================================
-const scrollToSection = (sectionRef: Ref<HTMLElement | undefined>, tabKey?: string) => {
-    if (tabKey) activeTabKey.value = tabKey
-    nextTick(() => {
-        sectionRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    })
+type ChartTarget = 'rtt' | 'bgp' | 'interface'
+
+const jumpTo = (tab: WorkbenchTab, target?: ChartTarget) => {
+    activeSectionTab.value = tab
+    if (target) {
+        nextTick(() => {
+            const el = target === 'rtt' ? rttChartSection.value
+                : target === 'bgp' ? bgpChartsSection.value
+                : interfaceChartSection.value
+            el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        })
+    }
 }
 
-const scrollToBgpDetails = () => scrollToSection(detailsSection, 'bgp-details')
-const scrollToRttChart = () => scrollToSection(rttChartSection)
-const scrollToBgpCharts = () => scrollToSection(bgpChartsSection)
-const scrollToInterfaceChart = () => scrollToSection(interfaceChartSection)
-
-const copyToClipboard = async (value: string, label: string) => {
+const copyToClipboard = async (value: string, label = '') => {
     if (!value) return
     try {
         await navigator.clipboard.writeText(value)
@@ -669,7 +743,7 @@ const canEdit = computed(() => {
 })
 
 // =============================================================================
-// DATA
+// DATA FETCHING
 // =============================================================================
 const fetchSessionMetrics = async () => {
     try {
@@ -734,12 +808,18 @@ const canRefreshData = () => {
 
 const refreshData = async (silent = false) => {
     try {
-        if (!silent) loading.value = true
+        if (!silent) {
+            if (sessionMetrics.value && routerInfo.value) refreshing.value = true
+            else loading.value = true
+        }
         await fetchAll()
     } catch (error) {
         console.error(error)
     } finally {
-        if (!silent) loading.value = false
+        if (!silent) {
+            refreshing.value = false
+            loading.value = false
+        }
     }
     if (canRefreshData()) startCountdownTimer()
 }
@@ -758,7 +838,6 @@ const startCountdownTimer = () => {
 
     const nextUpdate = sessionMetrics.value.timestamp * 1000 + config.metricPageRefreshInterval
     const remaining = Math.floor((nextUpdate - Date.now()) / 1000)
-    // Prevent 1-second infinite request storm when metrics timestamp is stale (e.g. offline agent or PROBLEM session)
     countdownSeconds.value = remaining > 0 ? remaining : MIN_STALE_RETRY_SECONDS
 
     stopCountdownTimer()
@@ -775,7 +854,7 @@ const startCountdownTimer = () => {
 const simpleActionHandler = async (baseAction: 'delete' | 'enable' | 'disable') => {
     if (!sessionMetadata.value) return
     try {
-        loading.value = true
+        refreshing.value = true
         if (isAdmin.value) {
             const adminAction = baseAction === 'delete' ? 'deleteSession'
                 : baseAction === 'enable' ? 'enableSession' : 'disableSession'
@@ -788,7 +867,7 @@ const simpleActionHandler = async (baseAction: 'delete' | 'enable' | 'disable') 
     } catch (error) {
         console.error(error)
     } finally {
-        loading.value = false
+        refreshing.value = false
     }
 }
 
@@ -812,16 +891,16 @@ const setupCodeListeners = () => {
     cardRef.value.querySelectorAll('code').forEach(code => {
         const handler = () => copyToClipboard(code.textContent || '', 'code block')
         code.addEventListener('click', handler)
-            ; (code as HTMLElement).style.cursor = 'pointer'
+        ;(code as HTMLElement).style.cursor = 'pointer'
         codeClickHandlers.set(code as HTMLElement, handler)
     })
 }
 
 const codeBlockWatcher = watchEffect(() => {
-    // Track cardRef.value and loading.value so listeners attach once the DOM exits loading state
     const el = cardRef.value
     const parsed = sessionInfo.value?.parsed
-    if (el && parsed && !loading.value) {
+    const tab = activeSectionTab.value
+    if (el && parsed && tab === 'config' && !loading.value) {
         cleanupCodeListeners()
         nextTick(setupCodeListeners)
     }
@@ -847,6 +926,11 @@ onMounted(async () => {
     loading.value = true
     try {
         await fetchAll()
+        // If session has no chart history yet (e.g. pending/new), open Config tab first
+        if (!hasAutoSelectedTab.value) {
+            hasAutoSelectedTab.value = true
+            if (!hasAnyCharts.value) activeSectionTab.value = 'config'
+        }
     } finally {
         loading.value = false
     }
@@ -863,284 +947,729 @@ onUnmounted(() => {
 
 <template>
     <div class="metrics-page">
-        <v-container class="page-container">
-            <!-- Toolbar -->
-            <div class="d-flex align-center flex-wrap ga-2 mb-4">
-                <v-btn variant="text" prepend-icon="mdi-arrow-left" @click="goBack">
+        <v-container class="page-container py-6">
+            <!-- Top Action Bar -->
+            <div class="d-flex align-center flex-wrap ga-2 mb-5">
+                <v-btn variant="tonal" rounded="pill" size="small" prepend-icon="mdi-arrow-left" @click="goBack">
                     {{ t('pages.metrics.back') }}
                 </v-btn>
                 <v-spacer />
                 <template v-if="sessionMetadata && !loading">
-                    <v-btn v-if="canToggleOff" prepend-icon="mdi-pause" @click="askConfirm(handleDisable)">
+                    <v-btn
+                        v-if="canToggleOff"
+                        variant="tonal"
+                        color="warning"
+                        rounded="pill"
+                        size="small"
+                        prepend-icon="mdi-pause"
+                        @click="askConfirm(handleDisable)"
+                    >
                         {{ t('pages.manage.session.disable') }}
                     </v-btn>
-                    <v-btn v-else-if="canToggleOn" prepend-icon="mdi-play" @click="askConfirm(handleEnable)">
+                    <v-btn
+                        v-else-if="canToggleOn"
+                        variant="tonal"
+                        color="success"
+                        rounded="pill"
+                        size="small"
+                        prepend-icon="mdi-play"
+                        @click="askConfirm(handleEnable)"
+                    >
                         {{ t('pages.manage.session.enable') }}
                     </v-btn>
-                    <v-btn v-if="canEdit" prepend-icon="mdi-pencil" @click="handleEdit">
+                    <v-btn
+                        v-if="canEdit"
+                        variant="tonal"
+                        rounded="pill"
+                        size="small"
+                        prepend-icon="mdi-pencil-outline"
+                        @click="handleEdit"
+                    >
                         {{ t('pages.manage.session.edit') }}
                     </v-btn>
-                    <v-btn color="error" variant="tonal" prepend-icon="mdi-delete" @click="askConfirm(handleRemove)">
+                    <v-btn
+                        color="error"
+                        variant="tonal"
+                        rounded="pill"
+                        size="small"
+                        prepend-icon="mdi-delete-outline"
+                        @click="askConfirm(handleRemove)"
+                    >
                         {{ t('pages.manage.session.remove') }}
                     </v-btn>
                 </template>
-                <v-btn color="primary" prepend-icon="mdi-refresh" :loading="loading" @click="refreshData">
+                <v-btn
+                    color="primary"
+                    variant="flat"
+                    rounded="pill"
+                    size="small"
+                    prepend-icon="mdi-refresh"
+                    :loading="refreshing"
+                    @click="refreshData(false)"
+                >
                     {{ t('pages.metrics.refresh') }}
                 </v-btn>
             </div>
 
-            <!-- Loading -->
-            <div v-if="loading" class="d-flex justify-center align-center pa-12">
-                <v-progress-circular indeterminate color="primary" size="40" />
+            <!-- Initial Loading -->
+            <div v-if="loading" class="d-flex justify-center align-center py-16">
+                <v-progress-circular indeterminate color="primary" size="44" width="4" />
             </div>
 
-            <!-- Error -->
-            <div v-else-if="!sessionMetrics || !routerInfo" class="text-center pa-12 text-medium-emphasis">
-                <v-icon size="64" color="warning" class="mb-4">mdi-alert-circle-outline</v-icon>
-                <h2 class="text-h6 mb-2">{{ t('pages.metrics.noMetricsFound') }}</h2>
-                <p class="mb-4">{{ t('pages.metrics.noMetricsFoundDesc') }}</p>
-                <v-btn color="primary" rounded="pill" @click="goBack">{{ t('pages.metrics.goBack') }}</v-btn>
-            </div>
+            <!-- Not Found / Error -->
+            <v-card v-else-if="!sessionMetrics || !routerInfo" rounded="xl" elevation="0" color="surface-container-low" class="metrics-card empty-card my-8">
+                <v-icon size="56" color="warning" class="mb-3">mdi-alert-circle-outline</v-icon>
+                <h2 class="text-h6 font-weight-semibold mb-1">{{ t('pages.metrics.noMetricsFound') }}</h2>
+                <p class="text-body-2 text-medium-emphasis mb-5">{{ t('pages.metrics.noMetricsFoundDesc') }}</p>
+                <v-btn color="primary" variant="flat" rounded="pill" @click="goBack">{{ t('pages.metrics.goBack') }}</v-btn>
+            </v-card>
 
             <template v-else>
-                <!-- Session header -->
-                <div class="d-flex align-center ga-4 mb-6">
-                    <router-location-avatar :router="routerInfo" :hide-peering-dot="true" />
-                    <div class="min-width-0">
-                        <h1 class="text-h5 font-weight-bold d-flex align-center flex-wrap ga-2">
-                            {{ routerInfo.name }}
-                            <v-chip v-if="sessionMetadata" :color="getStatusColor(sessionMetadata.status)"
-                                size="small" variant="tonal" class="font-weight-medium">
-                                {{ t(`pages.manage.session.statusCode['${sessionMetadata.status}']`) }}
-                            </v-chip>
-                        </h1>
-                        <div v-if="routerInfo.description" class="text-body-2 text-medium-emphasis markdown-inline"
-                            v-html="md.render(parseI18nContent(routerInfo.description, locale))" />
-                    </div>
-                </div>
-
-                <v-row>
-                    <!-- Session details -->
-                    <v-col cols="12" md="6">
-                        <v-card rounded="xl" elevation="0" border class="h-100">
-                            <v-card-title class="d-flex align-center ga-2 pa-4 pb-0 flex-wrap">
-                                <v-icon color="primary">mdi-lan-connect</v-icon>
-                                <span class="text-body-1 font-weight-medium">
-                                    {{ t('pages.metrics.sessionDetails') }}
-                                </span>
-                                <v-spacer />
-                                <span v-if="countdownSeconds > 0" class="text-caption text-medium-emphasis">
-                                    {{ t('pages.metrics.nextUpdate') }}: {{ countdownDisplay }}
-                                </span>
-                            </v-card-title>
-                            <v-card-text class="pa-4">
-                                <v-row>
-                                    <v-col v-for="field in sessionFields" :key="field.label"
-                                        :cols="field.full ? 12 : 6" :sm="field.full ? 12 : 6" :md="field.full ? 12 : 6"
-                                        class="py-1">
-                                        <div class="text-caption text-medium-emphasis">{{ field.label }}</div>
-                                        <div class="text-body-2 mt-1 d-flex align-center ga-1"
-                                            :class="{ 'font-mono': field.mono, 'copyable': !!field.copy }"
-                                            :title="field.copy ? t('pages.metrics.clickToCopy') : field.title"
-                                            @click="field.copy && copyToClipboard(field.copy, field.label)">
-                                            <span class="text-truncate">{{ field.value }}</span>
-                                            <v-icon v-if="field.copy" size="13" class="copy-hint">mdi-content-copy</v-icon>
-                                        </div>
-                                    </v-col>
-                                </v-row>
-                            </v-card-text>
-                        </v-card>
-                    </v-col>
-
-                    <!-- Network info -->
-                    <v-col cols="12" md="6">
-                        <v-card rounded="xl" elevation="0" border class="h-100">
-                            <v-card-title class="d-flex align-center ga-2 pa-4 pb-0 flex-wrap">
-                                <v-icon color="primary">mdi-earth</v-icon>
-                                <span class="text-body-1 font-weight-medium">{{ t('pages.metrics.networkInfo') }}</span>
-                                <v-spacer />
-                                <v-tooltip v-for="status in probeStatusDisplay" :key="`probe-${status.version}`"
-                                    :text="status.description">
-                                    <template #activator="{ props: tooltipProps }">
-                                        <v-chip v-bind="tooltipProps" size="x-small" variant="outlined">
-                                            <span class="probe-dot" :style="{ backgroundColor: status.color }" />
-                                            {{ status.version === 'ipv4' ? 'V4' : 'V6' }} {{ status.label }}
-                                        </v-chip>
-                                    </template>
-                                </v-tooltip>
-                            </v-card-title>
-                            <v-card-text class="pa-4">
-                                <v-row>
-                                    <v-col v-for="field in networkFields" :key="field.label"
-                                        :cols="12" :md="field.full ? 12 : 6" class="py-1">
-                                        <div class="text-caption text-medium-emphasis">{{ field.label }}</div>
-                                        <div class="text-body-2 mt-1 copyable d-flex align-center ga-1 flex-wrap"
-                                            :class="{ 'font-mono': field.mono }"
-                                            :title="t('pages.metrics.clickToCopy')"
-                                            @click="copyToClipboard(field.copy || '', field.label)">
-                                            <template v-if="field.pair">
-                                                <span>{{ field.pair.server }}</span>
-                                                <v-icon size="14" class="text-medium-emphasis">mdi-link</v-icon>
-                                                <span>{{ field.pair.user }}</span>
-                                            </template>
-                                            <span v-else>{{ field.value }}</span>
-                                        </div>
-                                    </v-col>
-                                </v-row>
-                                <div v-if="sessionInfo" ref="cardRef" class="mt-3">
-                                    <v-divider class="mb-3" />
-                                    <div class="markdown-body text-body-2" v-html="sessionInfo.parsed" />
-                                </div>
-                                <div class="mt-3">
-                                    <v-divider class="mb-3" />
-                                    <div class="text-caption text-medium-emphasis mb-2">{{ t('pages.metrics.lastError') }}</div>
-                                    <v-alert
-                                        v-if="sessionMetadata?.lastError"
-                                        type="error"
+                <!-- =========================================================
+                     1. IDENTITY HERO CARD
+                     ========================================================= -->
+                <v-card rounded="xl" elevation="0" color="surface-container-low" class="metrics-card mb-5">
+                    <v-card-text class="pa-5">
+                        <div class="hero-row">
+                            <router-location-avatar :router="routerInfo" size="large" :hide-peering-dot="true" />
+                            <div class="hero-main">
+                                <div class="d-flex align-center flex-wrap ga-2">
+                                    <h1 class="text-h5 font-weight-bold">{{ routerInfo.name }}</h1>
+                                    <v-chip
+                                        v-if="sessionMetadata"
+                                        :color="getStatusColor(sessionMetadata.status)"
+                                        size="small"
                                         variant="tonal"
-                                        density="compact"
-                                        rounded="lg"
-                                        class="mb-0"
+                                        rounded="pill"
+                                        class="font-weight-semibold"
                                     >
-                                        {{ sessionMetadata.lastError }}
-                                    </v-alert>
-                                    <div v-else class="text-body-2 text-medium-emphasis">
-                                        {{ t('pages.metrics.noErrors') || 'No errors' }}
-                                    </div>
-                                </div>
-                            </v-card-text>
-                        </v-card>
-                    </v-col>
-                </v-row>
+                                        <span
+                                            v-if="sessionMetadata.status === SessionStatus.ENABLED"
+                                            class="live-dot mr-2"
+                                        />
+                                        {{ t(`pages.manage.session.statusCode['${sessionMetadata.status}']`) }}
+                                    </v-chip>
 
-                <!-- Stat strip: current readings, sitting between the session's
-                     identity above and the history charts below. -->
-                <v-card v-if="stats.length" rounded="xl" elevation="0" border class="mt-6">
-                    <div class="stat-strip">
-                        <div v-for="stat in stats" :key="stat.key" class="stat"
-                            :class="{ 'stat--clickable': !!stat.onClick }" @click="stat.onClick?.()">
-                            <div class="stat-label">{{ stat.label }}</div>
-                            <div class="stat-value" :class="{ 'stat-value--stacked': !!stat.alt }">
-                                <span :class="{
-                                    'text-success': stat.tone === 'success',
-                                    'text-error': stat.tone === 'error',
-                                }">
-                                    <v-icon v-if="stat.alt" size="13" class="stat-arrow">mdi-arrow-down</v-icon>{{ stat.value }}<span
-                                        v-if="stat.unit" class="stat-unit">{{ stat.unit }}</span>
-                                </span>
-                                <span v-if="stat.alt" class="stat-alt">
-                                    <v-icon size="13" class="stat-arrow">mdi-arrow-up</v-icon>{{ stat.alt }}<span
-                                        v-if="stat.altUnit" class="stat-unit">{{ stat.altUnit }}</span>
+                                    <v-tooltip
+                                        v-for="status in probeStatusDisplay"
+                                        :key="`hero-probe-${status.version}`"
+                                        :text="status.description"
+                                    >
+                                        <template #activator="{ props: tooltipProps }">
+                                            <v-chip
+                                                v-bind="tooltipProps"
+                                                size="x-small"
+                                                variant="tonal"
+                                                :color="status.color"
+                                                rounded="pill"
+                                                :prepend-icon="status.icon"
+                                                class="font-weight-medium"
+                                            >
+                                                {{ status.version === 'ipv4' ? 'V4' : 'V6' }} · {{ status.label }}
+                                            </v-chip>
+                                        </template>
+                                    </v-tooltip>
+                                </div>
+
+                                <div v-if="sessionMetadata" class="d-flex align-center flex-wrap ga-2 mt-2">
+                                    <v-chip
+                                        size="x-small"
+                                        variant="tonal"
+                                        color="primary"
+                                        rounded="pill"
+                                        class="font-mono font-weight-semibold copyable"
+                                        @click="copyToClipboard(`AS${sessionMetadata.asn}`, 'ASN')"
+                                    >
+                                        AS{{ sessionMetadata.asn }}
+                                    </v-chip>
+                                    <v-chip size="x-small" variant="tonal" color="secondary" rounded="pill">
+                                        {{ getLinkTypeDisplayLabel(t, sessionMetadata.type, routerInfo, sessionMetadata.data) }}
+                                    </v-chip>
+                                    <v-chip
+                                        v-if="sessionMetadata.interface"
+                                        size="x-small"
+                                        variant="tonal"
+                                        rounded="pill"
+                                        class="font-mono copyable"
+                                        prepend-icon="mdi-lan-connect"
+                                        @click="copyToClipboard(sessionMetadata.interface, t('pages.metrics.interfaceName'))"
+                                    >
+                                        {{ sessionMetadata.interface }}
+                                    </v-chip>
+                                    <v-chip
+                                        v-if="sessionMetadata.mtu"
+                                        size="x-small"
+                                        variant="tonal"
+                                        rounded="pill"
+                                        class="font-mono"
+                                    >
+                                        MTU {{ sessionMetadata.mtu }}
+                                    </v-chip>
+                                    <v-chip size="x-small" variant="tonal" rounded="pill">
+                                        {{ getRoutingPolicyName(sessionMetadata.policy) }}
+                                    </v-chip>
+                                </div>
+
+                                <div
+                                    v-if="routerInfo.description"
+                                    class="text-body-2 text-medium-emphasis markdown-inline mt-2"
+                                    v-html="md.render(parseI18nContent(routerInfo.description, locale))"
+                                />
+                            </div>
+
+                            <div class="hero-aside">
+                                <v-chip
+                                    v-if="countdownSeconds > 0"
+                                    size="small"
+                                    variant="tonal"
+                                    color="primary"
+                                    rounded="pill"
+                                    prepend-icon="mdi-timer-outline"
+                                    class="font-mono font-weight-medium"
+                                >
+                                    {{ countdownDisplay }}
+                                </v-chip>
+                                <span v-if="metricsUpdatedAgo" class="text-caption text-medium-emphasis">
+                                    {{ t('pages.metrics.lastUpdated') }}: {{ metricsUpdatedAgo }}
                                 </span>
                             </div>
                         </div>
-                    </div>
+
+                        <!-- Inline error alert only when an error actually exists -->
+                        <v-alert
+                            v-if="sessionMetadata?.lastError"
+                            type="error"
+                            variant="tonal"
+                            density="compact"
+                            rounded="xl"
+                            class="mt-4 mb-0"
+                        >
+                            <strong>{{ t('pages.metrics.lastError') }}:</strong> {{ sessionMetadata.lastError }}
+                        </v-alert>
+                    </v-card-text>
                 </v-card>
 
-                <!-- BGP charts -->
-                <div ref="bgpChartsSection" class="mt-8">
-                    <h2 class="text-h6 font-weight-medium mb-3">{{ t('pages.metrics.bgpMetrics') }}</h2>
-                    <v-row v-if="bgpCharts.length">
-                        <v-col v-for="chart in bgpCharts" :key="chart.key" cols="12" lg="6">
-                            <v-card rounded="xl" elevation="0" border class="pa-4">
-                                <div class="text-body-2 font-weight-medium mb-2">{{ chart.title }}</div>
-                                <v-chart :option="chart.option" :style="{ height: '300px', width: '100%' }"
-                                    :autoresize="true" />
+                <!-- =========================================================
+                     2. 4-CARD LIVE TELEMETRY KPI STRIP
+                     ========================================================= -->
+                <div class="kpi-grid mb-6">
+                    <!-- KPI 1: BGP State -->
+                    <button
+                        type="button"
+                        class="kpi-card"
+                        @click="jumpTo('tables')"
+                    >
+                        <div
+                            class="kpi-icon"
+                            :class="allBgpEstablished ? 'kpi-icon--success' : anyBgpError ? 'kpi-icon--error' : 'kpi-icon--neutral'"
+                        >
+                            <v-icon
+                                size="20"
+                                :color="allBgpEstablished ? 'success' : anyBgpError ? 'error' : 'medium-emphasis'"
+                            >
+                                {{ allBgpEstablished ? 'mdi-lan-check' : 'mdi-lan-disconnect' }}
+                            </v-icon>
+                        </div>
+                        <div class="kpi-body">
+                            <div class="kpi-label">{{ t('pages.metrics.bgpSession') }}</div>
+                            <div v-if="bgpSummaryList.length" class="kpi-chips mt-1">
+                                <v-chip
+                                    v-for="b in bgpSummaryList"
+                                    :key="b.key"
+                                    size="x-small"
+                                    variant="tonal"
+                                    :color="b.tone"
+                                    rounded="pill"
+                                    class="font-weight-semibold"
+                                >
+                                    {{ b.family }} · {{ b.label }}
+                                </v-chip>
+                            </div>
+                            <div v-else class="kpi-value text-medium-emphasis">—</div>
+                        </div>
+                    </button>
+
+                    <!-- KPI 2: RTT & Packet Loss -->
+                    <button
+                        type="button"
+                        class="kpi-card"
+                        @click="jumpTo('charts', 'rtt')"
+                    >
+                        <div
+                            class="kpi-icon"
+                            :class="rttIsTimeout || Number(rttLossDisplayValue) > 0 ? 'kpi-icon--error' : 'kpi-icon--primary'"
+                        >
+                            <v-icon
+                                size="20"
+                                :color="rttIsTimeout || Number(rttLossDisplayValue) > 0 ? 'error' : 'primary'"
+                            >mdi-pulse</v-icon>
+                        </div>
+                        <div class="kpi-body">
+                            <div class="kpi-label">{{ t('pages.metrics.currentRtt') }}</div>
+                            <div class="kpi-value" :class="{ 'text-error': rttIsTimeout }">
+                                {{ rttDisplayValue }}<span v-if="rttHasNumericValue" class="kpi-unit">ms</span>
+                            </div>
+                            <div
+                                class="kpi-sub"
+                                :class="Number(rttLossDisplayValue) > 0 ? 'text-error font-weight-semibold' : ''"
+                            >
+                                {{ t('pages.metrics.packetLoss') }}: {{ rttLossDisplayValue }}%
+                            </div>
+                        </div>
+                    </button>
+
+                    <!-- KPI 3: Active Routes (V4 & V6) -->
+                    <button
+                        type="button"
+                        class="kpi-card"
+                        @click="jumpTo('charts', 'bgp')"
+                    >
+                        <div class="kpi-icon kpi-icon--secondary">
+                            <v-icon size="20" color="secondary">mdi-routes</v-icon>
+                        </div>
+                        <div class="kpi-body">
+                            <div class="kpi-label">{{ t('pages.metrics.routes') }} (↓ {{ t('pages.metrics.received') }} / ↑ {{ t('pages.metrics.advertised') }})</div>
+                            <div class="kpi-dual-rows font-mono">
+                                <div>
+                                    <span class="kpi-tag">V4</span>
+                                    <strong>{{ formatNumber(getLatestMetrics?.bgp?.routes?.ipv4?.imported?.current || 0) }}</strong>
+                                    <span class="kpi-sep">/</span>
+                                    <span>{{ formatNumber(getLatestMetrics?.bgp?.routes?.ipv4?.exported?.current || 0) }}</span>
+                                </div>
+                                <div>
+                                    <span class="kpi-tag">V6</span>
+                                    <strong>{{ formatNumber(getLatestMetrics?.bgp?.routes?.ipv6?.imported?.current || 0) }}</strong>
+                                    <span class="kpi-sep">/</span>
+                                    <span>{{ formatNumber(getLatestMetrics?.bgp?.routes?.ipv6?.exported?.current || 0) }}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </button>
+
+                    <!-- KPI 4: Throughput & Total Traffic -->
+                    <button
+                        type="button"
+                        class="kpi-card"
+                        @click="jumpTo('charts', 'interface')"
+                    >
+                        <div class="kpi-icon kpi-icon--primary">
+                            <v-icon size="20" color="primary">mdi-swap-vertical</v-icon>
+                        </div>
+                        <div class="kpi-body">
+                            <div class="kpi-label">{{ t('pages.metrics.currentRates') }}</div>
+                            <div class="kpi-dual-rows font-mono">
+                                <div>
+                                    <span class="text-primary">↑ {{ formatBytes(getLatestMetrics?.interface?.traffic?.current?.[0] || 0) }}/s</span>
+                                    <span class="kpi-sep">·</span>
+                                    <span>↓ {{ formatBytes(getLatestMetrics?.interface?.traffic?.current?.[1] || 0) }}/s</span>
+                                </div>
+                                <div class="kpi-sub">
+                                    {{ t('pages.metrics.trafficTotal') }}:
+                                    ↑ {{ formatBytes(getLatestMetrics?.interface?.traffic?.total?.[0] || 0) }}
+                                    / ↓ {{ formatBytes(getLatestMetrics?.interface?.traffic?.total?.[1] || 0) }}
+                                </div>
+                            </div>
+                        </div>
+                    </button>
+                </div>
+
+                <!-- =========================================================
+                     3. MD3 SEGMENTED WORKBENCH TABS
+                     ========================================================= -->
+                <div class="d-flex justify-center mb-6">
+                    <div class="workbench-tray">
+                        <button
+                            type="button"
+                            class="workbench-pill"
+                            :class="{ 'workbench-pill--active': activeSectionTab === 'charts' }"
+                            @click="activeSectionTab = 'charts'"
+                        >
+                            <v-icon size="17">mdi-chart-areaspline</v-icon>
+                            <span>{{ t('pages.metrics.tabCharts') }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="workbench-pill"
+                            :class="{ 'workbench-pill--active': activeSectionTab === 'config' }"
+                            @click="activeSectionTab = 'config'"
+                        >
+                            <v-icon size="17">mdi-ip-network-outline</v-icon>
+                            <span>{{ t('pages.metrics.tabConfig') }}</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="workbench-pill"
+                            :class="{ 'workbench-pill--active': activeSectionTab === 'tables' }"
+                            @click="activeSectionTab = 'tables'"
+                        >
+                            <v-icon size="17">mdi-table-eye</v-icon>
+                            <span>{{ t('pages.metrics.tabTables') }}</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- =========================================================
+                     TAB 1: TELEMETRY CHARTS (Compact 2-Column Grid)
+                     ========================================================= -->
+                <div v-if="activeSectionTab === 'charts'" class="md3-fade-up">
+                    <!-- Row 1: Interface Traffic + RTT Latency side-by-side -->
+                    <v-row class="mb-2">
+                        <v-col cols="12" lg="6">
+                            <div ref="interfaceChartSection" class="h-100">
+                                <v-card rounded="xl" elevation="0" color="surface-container-low" class="metrics-card pa-5 h-100">
+                                    <div class="chart-card-head mb-3">
+                                        <div class="d-flex align-center ga-2">
+                                            <v-icon size="19" color="primary">mdi-swap-vertical</v-icon>
+                                            <span class="text-body-1 font-weight-semibold">{{ t('pages.metrics.interfaceMetrics') }}</span>
+                                        </div>
+                                    </div>
+                                    <v-chart
+                                        v-if="hasInterfaceChart"
+                                        :option="interfaceMetricsOption"
+                                        :style="{ height: '280px', width: '100%' }"
+                                        :autoresize="true"
+                                    />
+                                    <div v-else class="empty-card py-10">
+                                        <v-icon size="38" class="mb-2 text-medium-emphasis opacity-60">mdi-access-point-network</v-icon>
+                                        <div class="text-body-2 text-medium-emphasis">{{ t('pages.metrics.noData') }}</div>
+                                    </div>
+                                </v-card>
+                            </div>
+                        </v-col>
+
+                        <v-col cols="12" lg="6">
+                            <div ref="rttChartSection" class="h-100">
+                                <v-card rounded="xl" elevation="0" color="surface-container-low" class="metrics-card pa-5 h-100">
+                                    <div class="chart-card-head mb-3">
+                                        <div class="d-flex align-center ga-2">
+                                            <v-icon size="19" color="primary">mdi-pulse</v-icon>
+                                            <span class="text-body-1 font-weight-semibold">{{ t('pages.metrics.networkMetrics') }}</span>
+                                        </div>
+                                        <div v-if="rttStats" class="d-flex flex-wrap ga-2">
+                                            <v-chip size="x-small" variant="tonal" rounded="pill" class="font-mono">
+                                                Min {{ rttStats.min.toFixed(1) }}ms
+                                            </v-chip>
+                                            <v-chip size="x-small" variant="tonal" color="primary" rounded="pill" class="font-mono">
+                                                Avg {{ rttStats.avg.toFixed(1) }}ms
+                                            </v-chip>
+                                            <v-chip size="x-small" variant="tonal" rounded="pill" class="font-mono">
+                                                Max {{ rttStats.max.toFixed(1) }}ms
+                                            </v-chip>
+                                        </div>
+                                    </div>
+                                    <v-chart
+                                        v-if="hasRttChart"
+                                        :option="rttMetricsOption"
+                                        :style="{ height: '280px', width: '100%' }"
+                                        :autoresize="true"
+                                    />
+                                    <div v-else class="empty-card py-10">
+                                        <v-icon size="38" class="mb-2 text-medium-emphasis opacity-60">mdi-earth</v-icon>
+                                        <div class="text-body-2 text-medium-emphasis">{{ t('pages.metrics.noData') }}</div>
+                                    </div>
+                                </v-card>
+                            </div>
+                        </v-col>
+                    </v-row>
+
+                    <!-- Row 2: Combined Dual-Series BGP Route Charts (IPv4 + IPv6 side-by-side) -->
+                    <div ref="bgpChartsSection" class="mt-2">
+                        <v-row v-if="bgpFamilyCharts.length">
+                            <v-col
+                                v-for="chart in bgpFamilyCharts"
+                                :key="chart.key"
+                                cols="12"
+                                :lg="bgpFamilyCharts.length === 1 ? 12 : 6"
+                            >
+                                <v-card rounded="xl" elevation="0" color="surface-container-low" class="metrics-card pa-5">
+                                    <div class="chart-card-head mb-3">
+                                        <div class="d-flex align-center ga-2">
+                                            <v-icon size="19" color="primary">mdi-chart-timeline-variant</v-icon>
+                                            <span class="text-body-1 font-weight-semibold">{{ chart.title }}</span>
+                                        </div>
+                                        <div class="d-flex flex-wrap ga-2">
+                                            <span v-if="chart.hasIn" class="legend-pill font-mono">
+                                                <span class="legend-dot" :style="{ backgroundColor: chart.inColor }" />
+                                                {{ t('pages.metrics.received') }} {{ formatNumber(chart.currentIn) }}
+                                            </span>
+                                            <span v-if="chart.hasOut" class="legend-pill font-mono">
+                                                <span class="legend-dot" :style="{ backgroundColor: chart.outColor }" />
+                                                {{ t('pages.metrics.advertised') }} {{ formatNumber(chart.currentOut) }}
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <v-chart
+                                        :option="chart.option"
+                                        :style="{ height: '270px', width: '100%' }"
+                                        :autoresize="true"
+                                    />
+                                </v-card>
+                            </v-col>
+                        </v-row>
+                        <v-card v-else rounded="xl" elevation="0" color="surface-container-low" class="metrics-card empty-card py-10 mt-2">
+                            <v-icon size="38" class="mb-2 text-medium-emphasis opacity-60">mdi-chart-line</v-icon>
+                            <div class="text-body-2 text-medium-emphasis">{{ t('pages.metrics.bgpMetrics') }} · {{ t('pages.metrics.noData') }}</div>
+                        </v-card>
+                    </div>
+                </div>
+
+                <!-- =========================================================
+                     TAB 2: CONNECTION & CONFIG (Peer IPs, Attributes & Guide)
+                     ========================================================= -->
+                <div v-else-if="activeSectionTab === 'config'" class="md3-fade-up">
+                    <v-row>
+                        <!-- Left: Peering IP Pairs & Probe Diagnostics -->
+                        <v-col cols="12" lg="6">
+                            <v-card rounded="xl" elevation="0" color="surface-container-low" class="metrics-card h-100">
+                                <v-card-title class="d-flex align-center ga-2 pa-5 pb-3">
+                                    <v-icon color="primary">mdi-ip-network-outline</v-icon>
+                                    <span class="text-body-1 font-weight-semibold">{{ t('pages.metrics.networkInfo') }}</span>
+                                </v-card-title>
+                                <v-card-text class="pa-5 pt-1">
+                                    <div v-if="networkPairs.length" class="pair-list mb-5">
+                                        <div v-for="pair in networkPairs" :key="pair.key" class="pair-card">
+                                            <div class="pair-title">{{ pair.label }}</div>
+                                            <div class="pair-endpoints">
+                                                <div
+                                                    v-if="pair.server"
+                                                    class="endpoint-box copyable"
+                                                    :title="t('pages.metrics.clickToCopy')"
+                                                    @click="copyToClipboard(pair.server, pair.label)"
+                                                >
+                                                    <div class="endpoint-role">{{ t('pages.metrics.localAddress') }}</div>
+                                                    <div class="endpoint-ip font-mono">
+                                                        <span>{{ pair.server }}</span>
+                                                        <v-icon size="13" class="copy-hint">mdi-content-copy</v-icon>
+                                                    </div>
+                                                </div>
+                                                <v-icon
+                                                    v-if="pair.server && pair.user"
+                                                    size="18"
+                                                    class="pair-arrow text-medium-emphasis"
+                                                >mdi-swap-horizontal</v-icon>
+                                                <div
+                                                    v-if="pair.user"
+                                                    class="endpoint-box copyable"
+                                                    :title="t('pages.metrics.clickToCopy')"
+                                                    @click="copyToClipboard(pair.user, pair.label)"
+                                                >
+                                                    <div class="endpoint-role">{{ t('pages.metrics.peerAddress') }}</div>
+                                                    <div class="endpoint-ip font-mono">
+                                                        <span>{{ pair.user }}</span>
+                                                        <v-icon size="13" class="copy-hint">mdi-content-copy</v-icon>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <!-- Probe Status Details -->
+                                    <div v-if="probeStatusDisplay.length">
+                                        <div class="section-overline mb-2">{{ t('pages.metrics.probeStatus.title') }}</div>
+                                        <div class="probe-grid">
+                                            <div v-for="p in probeStatusDisplay" :key="`detail-probe-${p.version}`" class="probe-tile">
+                                                <div class="d-flex align-center justify-space-between ga-2 mb-1">
+                                                    <span class="text-caption font-weight-bold text-uppercase">{{ p.version }}</span>
+                                                    <v-chip
+                                                        size="x-small"
+                                                        variant="tonal"
+                                                        :color="p.color"
+                                                        rounded="pill"
+                                                        :prepend-icon="p.icon"
+                                                        class="font-weight-semibold"
+                                                    >
+                                                        {{ p.label }}
+                                                    </v-chip>
+                                                </div>
+                                                <div class="text-caption text-medium-emphasis">{{ p.description }}</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </v-card-text>
+                            </v-card>
+                        </v-col>
+
+                        <!-- Right: Session Attributes Recessed Grid -->
+                        <v-col cols="12" lg="6">
+                            <v-card rounded="xl" elevation="0" color="surface-container-low" class="metrics-card h-100">
+                                <v-card-title class="d-flex align-center ga-2 pa-5 pb-3">
+                                    <v-icon color="primary">mdi-tune-variant</v-icon>
+                                    <span class="text-body-1 font-weight-semibold">{{ t('pages.metrics.sessionDetails') }}</span>
+                                </v-card-title>
+                                <v-card-text class="pa-5 pt-1">
+                                    <div class="attr-grid">
+                                        <div
+                                            v-for="field in sessionFields"
+                                            :key="field.label"
+                                            class="attr-cell"
+                                            :class="{
+                                                'attr-cell--full': field.full,
+                                                'attr-cell--copyable': !!field.copy,
+                                            }"
+                                            :title="field.copy ? t('pages.metrics.clickToCopy') : field.title"
+                                            @click="field.copy && copyToClipboard(field.copy, field.label)"
+                                        >
+                                            <div class="attr-label">{{ field.label }}</div>
+                                            <div class="attr-value" :class="{ 'font-mono': field.mono }">
+                                                <span class="text-truncate">{{ field.value }}</span>
+                                                <v-icon v-if="field.copy" size="13" class="copy-hint ml-1">mdi-content-copy</v-icon>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </v-card-text>
+                            </v-card>
+                        </v-col>
+
+                        <!-- Full-width: Connection Guide / Session Info Markdown -->
+                        <v-col v-if="sessionInfo" cols="12">
+                            <v-card rounded="xl" elevation="0" color="surface-container-low" class="metrics-card">
+                                <v-card-title class="d-flex align-center ga-2 pa-5 pb-3">
+                                    <v-icon color="primary">mdi-script-text-outline</v-icon>
+                                    <span class="text-body-1 font-weight-semibold">{{ t('pages.metrics.connectionGuide') }}</span>
+                                    <v-spacer />
+                                    <span class="text-caption text-medium-emphasis">{{ t('pages.metrics.clickToCopy') }}</span>
+                                </v-card-title>
+                                <v-card-text class="pa-5 pt-1">
+                                    <div ref="cardRef" class="markdown-body text-body-2" v-html="sessionInfo.parsed" />
+                                </v-card-text>
                             </v-card>
                         </v-col>
                     </v-row>
-                    <v-card v-else rounded="xl" elevation="0" border class="empty-card">
-                        <v-icon size="40" class="mb-2 text-medium-emphasis">mdi-chart-line</v-icon>
-                        <div class="text-body-2 text-medium-emphasis">{{ t('pages.metrics.noData') }}</div>
-                    </v-card>
                 </div>
 
-                <!-- Interface chart -->
-                <div ref="interfaceChartSection" class="mt-8">
-                    <h2 class="text-h6 font-weight-medium mb-3">{{ t('pages.metrics.interfaceMetrics') }}</h2>
-                    <v-card rounded="xl" elevation="0" border :class="hasInterfaceChart ? 'pa-4' : 'empty-card'">
-                        <v-chart v-if="hasInterfaceChart" :option="interfaceMetricsOption"
-                            :style="{ height: '350px', width: '100%' }" :autoresize="true" />
-                        <template v-else>
-                            <v-icon size="40" class="mb-2 text-medium-emphasis">mdi-access-point-network</v-icon>
+                <!-- =========================================================
+                     TAB 3: LIVE BGP & INTERFACE TABLES
+                     ========================================================= -->
+                <div v-else class="md3-fade-up d-flex flex-column ga-5">
+                    <!-- BGP Protocols Table -->
+                    <v-card rounded="xl" elevation="0" color="surface-container-low" class="metrics-card overflow-hidden">
+                        <v-card-title class="d-flex align-center flex-wrap ga-2 pa-5 pb-3">
+                            <v-icon color="primary">mdi-lan</v-icon>
+                            <span class="text-body-1 font-weight-semibold">{{ t('pages.metrics.bgpDetails') }}</span>
+                            <v-spacer />
+                            <span class="text-caption text-medium-emphasis">{{ t('pages.metrics.openInLg') }}</span>
+                        </v-card-title>
+                        <v-data-table
+                            v-if="hasAnyBgpData"
+                            :items="sessionMetrics!.bgp"
+                            :headers="bgpHeaders"
+                            :items-per-page="-1"
+                            hide-default-footer
+                            density="comfortable"
+                            hover
+                            class="metrics-detail-table metrics-detail-table--clickable elevation-0 bg-transparent"
+                            @click:row="(_: any, { item }: any) => openLookingGlassPage(item)"
+                        >
+                            <template #item.name="{ item }">
+                                <span class="font-mono font-weight-semibold text-primary d-inline-flex align-center ga-1">
+                                    {{ item.name }}
+                                    <v-icon size="14" class="opacity-60">mdi-open-in-new</v-icon>
+                                </span>
+                            </template>
+                            <template #item.state="{ item }">
+                                <v-chip
+                                    size="x-small"
+                                    variant="tonal"
+                                    rounded="pill"
+                                    :color="item.state?.toLowerCase() === 'up' ? 'success' : 'warning'"
+                                    class="font-weight-semibold"
+                                >
+                                    {{ item.state }}
+                                </v-chip>
+                            </template>
+                            <template #item.since="{ item }">
+                                <span class="font-mono text-caption text-medium-emphasis">{{ item.since }}</span>
+                            </template>
+                            <template #item.info="{ item }">
+                                <v-chip
+                                    size="x-small"
+                                    variant="tonal"
+                                    rounded="pill"
+                                    :color="item.info?.includes('Established') ? 'success' : 'error'"
+                                    class="font-weight-medium"
+                                >
+                                    {{ item.info || '—' }}
+                                </v-chip>
+                            </template>
+                            <template #item.routes.ipv4.imported.current="{ item }">
+                                <span class="font-mono">{{ formatNumber(item.routes?.ipv4?.imported?.current || 0) }}</span>
+                            </template>
+                            <template #item.routes.ipv4.exported.current="{ item }">
+                                <span class="font-mono">{{ formatNumber(item.routes?.ipv4?.exported?.current || 0) }}</span>
+                            </template>
+                            <template #item.routes.ipv6.imported.current="{ item }">
+                                <span class="font-mono">{{ formatNumber(item.routes?.ipv6?.imported?.current || 0) }}</span>
+                            </template>
+                            <template #item.routes.ipv6.exported.current="{ item }">
+                                <span class="font-mono">{{ formatNumber(item.routes?.ipv6?.exported?.current || 0) }}</span>
+                            </template>
+                        </v-data-table>
+                        <div v-else class="empty-card py-10">
+                            <v-icon size="38" class="mb-2 text-medium-emphasis opacity-60">mdi-lan-disconnect</v-icon>
                             <div class="text-body-2 text-medium-emphasis">{{ t('pages.metrics.noData') }}</div>
-                        </template>
+                        </div>
                     </v-card>
-                </div>
 
-                <!-- RTT chart -->
-                <div ref="rttChartSection" class="mt-8">
-                    <h2 class="text-h6 font-weight-medium mb-3">{{ t('pages.metrics.networkMetrics') }}</h2>
-                    <v-card rounded="xl" elevation="0" border :class="hasRttChart ? 'pa-4' : 'empty-card'">
-                        <v-chart v-if="hasRttChart" :option="rttMetricsOption"
-                            :style="{ height: '350px', width: '100%' }" :autoresize="true" />
-                        <template v-else>
-                            <v-icon size="40" class="mb-2 text-medium-emphasis">mdi-earth</v-icon>
+                    <!-- Interface Live Snapshot Table -->
+                    <v-card rounded="xl" elevation="0" color="surface-container-low" class="metrics-card overflow-hidden">
+                        <v-card-title class="d-flex align-center ga-2 pa-5 pb-3">
+                            <v-icon color="primary">mdi-network-outline</v-icon>
+                            <span class="text-body-1 font-weight-semibold">{{ t('pages.metrics.interfaceDetails') }}</span>
+                        </v-card-title>
+                        <v-data-table
+                            v-if="hasAnyInterfaceData"
+                            :items="[getLatestMetrics!.interface]"
+                            :headers="interfaceHeaders"
+                            :items-per-page="-1"
+                            hide-default-footer
+                            density="comfortable"
+                            hover
+                            class="metrics-detail-table elevation-0 bg-transparent"
+                        >
+                            <template #item.ipv4="{ item }">
+                                <span class="font-mono">{{ item.ipv4 }}</span>
+                            </template>
+                            <template #item.ipv6="{ item }">
+                                <span class="font-mono">{{ item.ipv6 }}</span>
+                            </template>
+                            <template #item.ipv6LinkLocal="{ item }">
+                                <span class="font-mono">{{ item.ipv6LinkLocal }}</span>
+                            </template>
+                            <template #item.status="{ item }">
+                                <v-chip
+                                    size="x-small"
+                                    variant="tonal"
+                                    rounded="pill"
+                                    :color="String(item.status || '').toLowerCase() === 'up' ? 'success' : 'warning'"
+                                    class="font-weight-semibold"
+                                >
+                                    {{ item.status }}
+                                </v-chip>
+                            </template>
+                            <template #item.currentRates="{ item }">
+                                <span class="font-mono">
+                                    ↑ {{ formatBytes(item.traffic?.current?.[0] || 0) }}/s ·
+                                    ↓ {{ formatBytes(item.traffic?.current?.[1] || 0) }}/s
+                                </span>
+                            </template>
+                        </v-data-table>
+                        <div v-else class="empty-card py-10">
+                            <v-icon size="38" class="mb-2 text-medium-emphasis opacity-60">mdi-table-off</v-icon>
                             <div class="text-body-2 text-medium-emphasis">{{ t('pages.metrics.noData') }}</div>
-                        </template>
-                    </v-card>
-                </div>
-
-                <!-- Detail tables -->
-                <div ref="detailsSection" class="mt-8">
-                    <h2 class="text-h6 font-weight-medium mb-3">{{ t('pages.metrics.detailedMetrics') }}</h2>
-                    <v-card rounded="xl" elevation="0" border>
-                        <v-tabs v-model="activeTabKey" color="primary" density="comfortable">
-                            <v-tab value="interface-details">{{ t('pages.metrics.interfaceDetails') }}</v-tab>
-                            <v-tab value="bgp-details">{{ t('pages.metrics.bgpDetails') }}</v-tab>
-                        </v-tabs>
-                        <v-divider />
-                        <v-window v-model="activeTabKey">
-                            <v-window-item value="interface-details">
-                                <v-data-table v-if="hasAnyInterfaceData" :items="[getLatestMetrics!.interface]"
-                                    :headers="interfaceHeaders" :items-per-page="-1" density="compact" hover
-                                    class="elevation-0 bg-transparent">
-                                    <template #item.currentRates="{ item }">
-                                        ↑ {{ formatBytes(item.traffic?.current?.[0] || 0) }}/s,
-                                        ↓ {{ formatBytes(item.traffic?.current?.[1] || 0) }}/s
-                                    </template>
-                                </v-data-table>
-                                <div v-else class="empty-card">
-                                    <v-icon size="40" class="mb-2 text-medium-emphasis">mdi-table-off</v-icon>
-                                    <div class="text-body-2 text-medium-emphasis">{{ t('pages.metrics.noData') }}</div>
-                                </div>
-                            </v-window-item>
-                            <v-window-item value="bgp-details">
-                                <v-data-table v-if="hasAnyBgpData" :items="sessionMetrics!.bgp" :headers="bgpHeaders"
-                                    :items-per-page="-1" density="compact" hover class="elevation-0 bg-transparent"
-                                    @click:row="(_: any, { item }: any) => openLookingGlassPage(item)">
-                                    <template #item.routes.ipv4.imported.current="{ item }">
-                                        {{ formatNumber(item.routes?.ipv4?.imported?.current || 0) }}
-                                    </template>
-                                    <template #item.routes.ipv4.exported.current="{ item }">
-                                        {{ formatNumber(item.routes?.ipv4?.exported?.current || 0) }}
-                                    </template>
-                                    <template #item.routes.ipv6.imported.current="{ item }">
-                                        {{ formatNumber(item.routes?.ipv6?.imported?.current || 0) }}
-                                    </template>
-                                    <template #item.routes.ipv6.exported.current="{ item }">
-                                        {{ formatNumber(item.routes?.ipv6?.exported?.current || 0) }}
-                                    </template>
-                                </v-data-table>
-                                <div v-else class="empty-card">
-                                    <v-icon size="40" class="mb-2 text-medium-emphasis">mdi-lan-disconnect</v-icon>
-                                    <div class="text-body-2 text-medium-emphasis">{{ t('pages.metrics.noData') }}</div>
-                                </div>
-                            </v-window-item>
-                        </v-window>
+                        </div>
                     </v-card>
                 </div>
             </template>
         </v-container>
 
-        <!-- One dialog serves every destructive action -->
+        <!-- Single controlled confirmation dialog -->
         <v-dialog v-model="confirmOpen" max-width="400">
-            <v-card rounded="xl">
-                <v-card-title class="text-body-1 pa-4">{{ t('pages.manage.session.areYouSure') }}</v-card-title>
-                <v-card-actions class="pa-4 pt-0">
+            <v-card rounded="xl" color="surface-container-low" class="pa-2">
+                <v-card-title class="text-h6 pt-4 px-5">{{ t('pages.manage.session.areYouSure') }}</v-card-title>
+                <v-card-actions class="px-5 pb-4 pt-2">
                     <v-spacer />
-                    <v-btn @click="confirmOpen = false">{{ t('common.cancel') }}</v-btn>
-                    <v-btn color="primary" @click="runConfirm">{{ t('common.ok') }}</v-btn>
+                    <v-btn variant="text" rounded="pill" @click="confirmOpen = false">{{ t('common.cancel') }}</v-btn>
+                    <v-btn color="primary" variant="flat" rounded="pill" class="px-5" @click="runConfirm">{{ t('common.ok') }}</v-btn>
                 </v-card-actions>
             </v-card>
         </v-dialog>
@@ -1156,120 +1685,395 @@ onUnmounted(() => {
     max-width: 1200px;
 }
 
-.min-width-0 {
-    min-width: 0;
+.metrics-card {
+    border: 1px solid rgba(var(--v-theme-outline-variant), 0.48);
 }
 
 .font-mono {
-    font-family: 'Roboto Mono', 'SF Mono', 'Fira Code', monospace;
+    font-family: var(--md-mono-font, 'Roboto Mono', 'SF Mono', 'Fira Code', monospace);
     font-size: 0.9em;
 }
 
-/* ---- copyable values ---- */
-.copyable {
-    cursor: pointer;
+/* ---- Hero ---- */
+.hero-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 18px;
 }
 
-.copy-hint {
-    opacity: 0;
-    transition: opacity 0.15s ease;
+.hero-main {
+    flex: 1 1 320px;
+    min-width: 0;
 }
 
-.copyable:hover .copy-hint {
-    opacity: 0.6;
+.hero-aside {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    flex-shrink: 0;
 }
 
-/* ---- stat strip ----
-   Auto-fit keeps every reading on one line for as long as it fits, then wraps
-   into even rows, so the strip stays dense on desktop and legible on a phone. */
-.stat-strip {
+.live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background-color: rgb(var(--v-theme-success));
+    box-shadow: 0 0 0 0 rgba(var(--v-theme-success), 0.5);
+    animation: metricsPulse 2.4s ease-out infinite;
+    display: inline-block;
+}
+
+@keyframes metricsPulse {
+    0% { box-shadow: 0 0 0 0 rgba(var(--v-theme-success), 0.5); }
+    70% { box-shadow: 0 0 0 6px rgba(var(--v-theme-success), 0); }
+    100% { box-shadow: 0 0 0 0 rgba(var(--v-theme-success), 0); }
+}
+
+/* ---- 4-Card KPI Strip ---- */
+.kpi-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    /* The 1px gap shows the container behind it, drawing separators without
-       leaving a dangling border on the last column or row. */
-    gap: 1px;
-    background: rgba(var(--v-border-color), var(--v-border-opacity));
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
 }
 
-.stat {
-    padding: 14px 18px;
-    background: rgb(var(--v-theme-surface));
-}
-
-.stat--clickable {
+.kpi-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    padding: 16px 18px;
+    border-radius: 20px;
+    background-color: rgb(var(--v-theme-surface-container-low));
+    border: 1px solid rgba(var(--v-theme-outline-variant), 0.48);
+    text-align: left;
+    color: inherit;
     cursor: pointer;
-    transition: background-color 0.15s ease;
+    transition:
+        background-color var(--md-duration-short, 180ms) var(--md-ease-standard, cubic-bezier(0.2, 0, 0, 1)),
+        border-color var(--md-duration-short, 180ms) ease,
+        transform var(--md-duration-short, 180ms) var(--md-ease-standard, cubic-bezier(0.2, 0, 0, 1));
 }
 
-.stat--clickable:hover {
-    background: rgba(var(--v-theme-on-surface), 0.04);
+.kpi-card:hover {
+    background-color: rgb(var(--v-theme-surface-container));
+    border-color: rgba(var(--v-theme-primary), 0.5);
+    transform: translateY(-2px);
 }
 
-.stat-label {
+.kpi-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 13px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.kpi-icon--primary { background-color: rgb(var(--v-theme-primary-container)); }
+.kpi-icon--secondary { background-color: rgb(var(--v-theme-secondary-container)); }
+.kpi-icon--success { background-color: rgb(var(--v-theme-success-container)); }
+.kpi-icon--error { background-color: rgb(var(--v-theme-error-container)); }
+.kpi-icon--neutral { background-color: rgb(var(--v-theme-surface-container-high)); }
+
+.kpi-body {
+    flex: 1;
+    min-width: 0;
+}
+
+.kpi-label {
     font-size: 11px;
-    line-height: 1.4;
+    font-weight: 600;
     color: rgb(var(--v-theme-on-surface-variant));
+    line-height: 1.3;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-.stat-value {
-    display: flex;
-    align-items: baseline;
-    gap: 4px 12px;
-    margin-top: 4px;
-    font-size: 1.15rem;
+.kpi-value {
+    font-size: 1.4rem;
     font-weight: 700;
-    line-height: 1.3;
+    line-height: 1.25;
+    margin-top: 2px;
     font-variant-numeric: tabular-nums;
 }
 
-/* Paired readings always stack. Letting them wrap only when they happen to be
-   too wide left some stats one line tall and others two, which read as ragged. */
-.stat-value--stacked {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
-    font-size: 1rem;
-}
-
-.stat-alt {
-    color: rgb(var(--v-theme-on-surface-variant));
-}
-
-.stat-unit {
-    margin-left: 2px;
-    font-size: 0.7em;
+.kpi-unit {
+    margin-left: 3px;
+    font-size: 0.65em;
     font-weight: 500;
     color: rgb(var(--v-theme-on-surface-variant));
 }
 
-.stat-arrow {
-    margin-right: 1px;
-    vertical-align: baseline;
-    opacity: 0.55;
+.kpi-sub {
+    font-size: 11.5px;
+    color: rgb(var(--v-theme-on-surface-variant));
+    margin-top: 2px;
 }
 
-.probe-dot {
+.kpi-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.kpi-dual-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-top: 4px;
+    font-size: 12.5px;
+    line-height: 1.35;
+}
+
+.kpi-tag {
     display: inline-block;
+    min-width: 22px;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: rgb(var(--v-theme-on-surface-variant));
+    margin-right: 4px;
+}
+
+.kpi-sep {
+    margin: 0 5px;
+    opacity: 0.4;
+}
+
+/* ---- Segmented Workbench Tray (matches ManageShell) ---- */
+.workbench-tray {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    padding: 5px;
+    gap: 4px;
+    border-radius: 9999px;
+    background: rgb(var(--v-theme-surface-container-low));
+    border: 1px solid rgba(var(--v-theme-outline-variant), 0.48);
+}
+
+.workbench-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 36px;
+    padding: 0 18px;
+    border: none;
+    border-radius: 9999px;
+    background: transparent;
+    color: rgb(var(--v-theme-on-surface-variant));
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+        background-color var(--md-duration-short, 180ms) var(--md-ease-standard, cubic-bezier(0.2, 0, 0, 1)),
+        color var(--md-duration-short, 180ms) ease;
+}
+
+.workbench-pill:hover {
+    color: rgb(var(--v-theme-on-surface));
+    background: rgba(var(--v-theme-on-surface), 0.05);
+}
+
+.workbench-pill--active {
+    background: rgb(var(--v-theme-secondary-container)) !important;
+    color: rgb(var(--v-theme-on-secondary-container)) !important;
+    font-weight: 600;
+}
+
+/* ---- Charts ---- */
+.chart-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.legend-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 9999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background: rgb(var(--v-theme-surface-container));
+    color: rgb(var(--v-theme-on-surface));
+}
+
+.legend-dot {
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    margin-right: 6px;
+    flex-shrink: 0;
 }
 
-/* ---- empty states ---- */
+/* ---- Connection & Config Tab ---- */
+.pair-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.pair-card {
+    padding: 14px;
+    border-radius: 16px;
+    background: rgb(var(--v-theme-surface-container));
+}
+
+.pair-title {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: rgb(var(--v-theme-on-surface-variant));
+    margin-bottom: 10px;
+}
+
+.pair-endpoints {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.endpoint-box {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 9px 12px;
+    border-radius: 12px;
+    background: rgb(var(--v-theme-surface-container-low));
+    border: 1px solid rgba(var(--v-theme-outline-variant), 0.35);
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.endpoint-box:hover {
+    border-color: rgba(var(--v-theme-primary), 0.55);
+}
+
+.endpoint-role {
+    font-size: 10.5px;
+    color: rgb(var(--v-theme-on-surface-variant));
+    margin-bottom: 2px;
+}
+
+.endpoint-ip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    word-break: break-all;
+}
+
+.pair-arrow {
+    flex-shrink: 0;
+}
+
+.section-overline {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: rgb(var(--v-theme-on-surface-variant));
+}
+
+.probe-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 10px;
+}
+
+.probe-tile {
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: rgb(var(--v-theme-surface-container));
+}
+
+.attr-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+}
+
+.attr-cell {
+    padding: 11px 14px;
+    border-radius: 14px;
+    background: rgb(var(--v-theme-surface-container));
+    min-width: 0;
+}
+
+.attr-cell--full {
+    grid-column: 1 / -1;
+}
+
+.attr-cell--copyable {
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.attr-cell--copyable:hover {
+    background: rgb(var(--v-theme-surface-container-high));
+}
+
+.attr-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: rgb(var(--v-theme-on-surface-variant));
+    margin-bottom: 3px;
+}
+
+.attr-value {
+    display: flex;
+    align-items: center;
+    font-size: 13.5px;
+    font-weight: 500;
+    color: rgb(var(--v-theme-on-surface));
+}
+
+.copyable {
+    cursor: pointer;
+}
+
+.copy-hint {
+    opacity: 0.35;
+    transition: opacity 0.15s ease;
+    flex-shrink: 0;
+}
+
+.copyable:hover .copy-hint,
+.attr-cell--copyable:hover .copy-hint {
+    opacity: 0.85;
+}
+
+/* ---- Tables ---- */
+.metrics-detail-table :deep(thead) {
+    background-color: rgb(var(--v-theme-surface-container-high));
+}
+
+.metrics-detail-table :deep(th) {
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    color: rgb(var(--v-theme-on-surface-variant)) !important;
+}
+
+.metrics-detail-table--clickable :deep(.v-data-table__tr) {
+    cursor: pointer;
+}
+
+/* ---- Empty & Markdown ---- */
 .empty-card {
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 48px 16px;
+    padding: 40px 16px;
     text-align: center;
 }
 
-/* ---- rendered markdown ---- */
 .markdown-inline :deep(p) {
     margin: 0;
 }
@@ -1283,21 +2087,56 @@ onUnmounted(() => {
 }
 
 .markdown-body :deep(code) {
-    padding: 2px 6px;
+    padding: 2px 7px;
     border-radius: 6px;
     background: rgb(var(--v-theme-surface-container-high));
-    font-family: 'Roboto Mono', monospace;
-    font-size: 0.85em;
+    font-family: var(--md-mono-font, 'Roboto Mono', monospace);
+    font-size: 0.86em;
 }
 
 .markdown-body :deep(pre) {
-    padding: 12px;
-    border-radius: 10px;
-    background: rgb(var(--v-theme-surface-container-high));
+    padding: 14px 16px;
+    border-radius: 14px;
+    background: rgb(var(--v-theme-surface-container));
+    border: 1px solid rgba(var(--v-theme-outline-variant), 0.35);
     overflow-x: auto;
 }
 
 .markdown-body :deep(a) {
     color: rgb(var(--v-theme-primary));
+}
+
+/* ---- Responsive ---- */
+@media (max-width: 1024px) {
+    .kpi-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+@media (max-width: 640px) {
+    .kpi-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .hero-aside {
+        width: 100%;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+    }
+
+    .pair-endpoints {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .pair-arrow {
+        align-self: center;
+        transform: rotate(90deg);
+    }
+
+    .attr-grid {
+        grid-template-columns: 1fr;
+    }
 }
 </style>

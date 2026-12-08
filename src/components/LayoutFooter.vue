@@ -30,17 +30,17 @@ const renderedFooter = computed(() => footerText.value ? md.renderInline(footerT
 </script>
 
 <template>
-    <v-footer color="surface-variant" class="pa-4">
+    <v-footer color="surface-container-low" class="md3-footer pa-5">
         <v-container fluid class="pa-0" style="max-width: 1200px">
             <div class="d-flex flex-column align-center ga-1">
                 <template v-if="footerText">
-                    <p class="text-body-small text-medium-emphasis text-center mb-0" style="font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace" v-html="renderedFooter"></p>
+                    <p class="text-caption text-medium-emphasis text-center mb-0 font-mono" v-html="renderedFooter"></p>
                 </template>
                 <template v-else>
-                    <p class="text-body-small text-medium-emphasis text-center mb-0" style="font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace">
+                    <p class="text-caption text-medium-emphasis text-center mb-0 font-mono">
                         &copy; 2026 Luochancy. All rights reserved.
                     </p>
-                    <p class="text-body-small text-medium-emphasis text-center mb-0" style="font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace">
+                    <p class="text-caption text-medium-emphasis text-center mb-0 font-mono">
                         Based on iedon-net-frontend by iEdon.
                     </p>
                 </template>
@@ -48,3 +48,9 @@ const renderedFooter = computed(() => footerText.value ? md.renderInline(footerT
         </v-container>
     </v-footer>
 </template>
+
+<style scoped>
+.md3-footer {
+    border-top: 1px solid rgba(var(--v-theme-outline-variant), 0.45);
+}
+</style>

@@ -103,8 +103,12 @@ const logoSrc = computed(() => themeName.value === 'dark' ? logos.dark : logos.l
 const siteName = computed(() => siteConfig.value.netName || 'iEdon')
 
 const isMobile = ref(window.innerWidth < 960)
+const isScrolled = ref(false)
 const handleResize = () => {
     isMobile.value = window.innerWidth < 960
+}
+const handleScroll = () => {
+    isScrolled.value = window.scrollY > 4
 }
 
 // Theme toggle
@@ -117,13 +121,16 @@ const changeTheme = () => {
 
 onMounted(() => {
     setHeaderFocus()
+    handleScroll()
     window.addEventListener('resize', handleResize)
+    window.addEventListener('scroll', handleScroll, { passive: true })
 })
 
 onUnmounted(() => {
     stopWatchPagePath()
     stopWatchLoggedIn()
     window.removeEventListener('resize', handleResize)
+    window.removeEventListener('scroll', handleScroll)
 })
 
 const redirectToManagePage = () => {
@@ -157,29 +164,35 @@ const isOnManagePage = computed(() =>
 const manageNavItems = computed(() => {
     if (!isAdmin.value) {
         return [
-            { key: 'mySessions', icon: 'mdi-link', label: t('pages.manage.mySessions') },
-            { key: 'myAccount', icon: 'mdi-account', label: t('pages.manage.myAccount') },
+            { key: 'mySessions', icon: 'mdi-transit-connection-variant', label: t('pages.manage.mySessions'), to: { path: '/manage' } },
+            { key: 'myAccount', icon: 'mdi-account-outline', label: t('pages.manage.myAccount'), to: { path: '/manage', query: { tab: 'account' } } },
         ]
     }
     return [
-        { key: 'manageSessions', icon: 'mdi-link', label: t('pages.manage.manageSessions') },
-        { key: 'manageNodes', icon: 'mdi-earth', label: t('pages.manage.manageNodes'), path: '/admin/nodes' },
-        { key: 'manageConfig', icon: 'mdi-cog', label: t('pages.manage.manageConfig') },
-        { key: 'myAccount', icon: 'mdi-account', label: t('pages.manage.myAccount') },
+        { key: 'manageSessions', icon: 'mdi-transit-connection-variant', label: t('pages.manage.manageSessions'), to: { path: '/manage' } },
+        { key: 'manageNodes', icon: 'mdi-earth', label: t('pages.manage.manageNodes'), to: { path: '/admin/nodes' } },
+        { key: 'manageConfig', icon: 'mdi-cog-outline', label: t('pages.manage.manageConfig'), to: { path: '/manage', query: { tab: 'config' } } },
+        { key: 'myAccount', icon: 'mdi-account-outline', label: t('pages.manage.myAccount'), to: { path: '/manage', query: { tab: 'account' } } },
     ]
 })
 
+const isManageNavActive = (key: string) => {
+    const path = router.currentRoute.value.path
+    const tab = router.currentRoute.value.query.tab
+    if (path.startsWith('/admin/nodes')) return key === 'manageNodes'
+    if (path === '/manage') {
+        if (tab === 'account') return key === 'myAccount'
+        if (tab === 'config') return key === 'manageConfig'
+        return key === 'manageSessions' || key === 'mySessions'
+    }
+    return manageSelectedTab.value === key
+}
+
 const selectManageTab = (key: string) => {
     const item = manageNavItems.value.find(i => i.key === key)
-    if (item && (item as any).path) {
-        router.replace({ path: (item as any).path })
-        drawer.value = false
-        window.scrollTo(0, 0)
-        return
-    }
     manageSelectedTab.value = key
-    if (router.currentRoute.value.path !== '/manage') {
-        router.replace({ path: '/manage' })
+    if (item?.to) {
+        router.push(item.to)
     }
     drawer.value = false
     window.scrollTo(0, 0)
@@ -199,17 +212,18 @@ const getNavLabel = (key: string) => {
 </script>
 
 <template>
-    <!-- Mobile Navigation Drawer -->
+    <!-- MD3 Modal Navigation Drawer -->
     <v-navigation-drawer
         v-model="drawer"
         temporary
         location="start"
-        color="surface"
-        width="280"
+        color="surface-container-low"
+        width="300"
+        class="md3-nav-drawer"
     >
-        <v-list nav density="comfortable" class="pa-2">
-            <v-list-item class="mb-2">
-                <v-list-item-title class="text-subtitle-1 font-weight-bold">
+        <v-list nav density="comfortable" bg-color="transparent" class="pa-3">
+            <v-list-item class="mb-2 px-3">
+                <v-list-item-title class="text-title-medium font-weight-bold" style="color: rgb(var(--v-theme-on-surface))">
                     {{ siteName }}
                 </v-list-item-title>
             </v-list-item>
@@ -222,16 +236,17 @@ const getNavLabel = (key: string) => {
                 :active="selectedKeys.includes(item.key)"
                 :prepend-icon="selectedKeys.includes(item.key) ? item.activeIcon : item.icon"
                 @click="item.action()"
-                rounded="xl"
-                color="primary"
+                rounded="pill"
+                active-class="md3-drawer-active"
+                class="mb-1 px-4"
             >
                 <v-list-item-title>{{ getNavLabel(item.key) }}</v-list-item-title>
             </v-list-item>
 
-            <!-- Manage sub-navigation items (shown when on /manage route) -->
+            <!-- Manage sub-navigation items (shown when on /manage or /admin route) -->
             <template v-if="isOnManagePage && loggedIn">
-                <v-divider class="my-2" />
-                <v-list-item class="mb-1">
+                <v-divider class="my-3" />
+                <v-list-item class="mb-1 px-4">
                     <v-list-item-title class="text-caption font-weight-bold text-medium-emphasis text-uppercase">
                         {{ t('header.manage') }}
                     </v-list-item-title>
@@ -239,11 +254,12 @@ const getNavLabel = (key: string) => {
                 <v-list-item
                     v-for="item in manageNavItems"
                     :key="`manage-${item.key}`"
-                    :active="manageSelectedTab === item.key"
+                    :active="isManageNavActive(item.key)"
                     :prepend-icon="item.icon"
                     @click="selectManageTab(item.key)"
-                    rounded="xl"
-                    color="primary"
+                    rounded="pill"
+                    active-class="md3-drawer-active"
+                    class="mb-1 px-4"
                 >
                     <v-list-item-title>{{ item.label }}</v-list-item-title>
                 </v-list-item>
@@ -251,67 +267,75 @@ const getNavLabel = (key: string) => {
         </v-list>
     </v-navigation-drawer>
 
-    <!-- MD3 Top App Bar -->
+    <!-- Pure MD3 Tinted Top App Bar -->
     <v-app-bar
         flat
-        :color="themeName === 'dark' ? 'secondary' : 'secondary-container'"
+        :color="isScrolled ? 'topbar-scrolled' : 'topbar'"
         elevation="0"
         :height="64"
+        class="md3-app-bar"
+        :class="{ 'md3-app-bar--scrolled': isScrolled }"
     >
-        <!-- Logo (prepend slot) -->
-        <template #prepend>
-            <v-app-bar-nav-icon v-if="isMobile" @click="drawer = !drawer" variant="text" />
-            <div v-if="!isMobile" class="d-flex align-center ml-2" style="cursor: pointer" @click="goHome">
-                <v-img :src="logoSrc" :alt="logoAlt.header" height="36" width="auto" style="max-width: 160px" contain />
+        <div class="header-inner" :class="{ 'header-inner--mobile': isMobile }">
+            <!-- Left: Mobile Menu + Logo -->
+            <div class="header-left d-flex align-center">
+                <v-app-bar-nav-icon v-if="isMobile" @click="drawer = !drawer" variant="text" color="on-surface" />
+                <div class="d-flex align-center" :class="{ 'ml-1': isMobile }" style="cursor: pointer" @click="goHome">
+                    <img
+                        :src="logoSrc"
+                        :alt="logoAlt.header"
+                        class="header-logo"
+                        :class="{ 'header-logo--mobile': isMobile }"
+                    />
+                </div>
             </div>
-        </template>
 
-        <!-- Desktop Nav Items -->
-        <template #default>
-            <div v-if="!isMobile" class="d-flex align-center justify-center ga-2 flex-grow-1">
-            <v-btn
-                v-for="item in navItems"
-                :key="item.key"
-                variant="text"
-                :color="selectedKeys.includes(item.key) ? '#eb9395' : undefined"
-                :class="{ 'font-weight-bold': selectedKeys.includes(item.key) }"
-                @click="item.action()"
-                rounded="lg"
-                size="small"
-                class="px-3"
-            >
-                <v-icon start size="16">{{ selectedKeys.includes(item.key) ? item.activeIcon : item.icon }}</v-icon>
-                {{ getNavLabel(item.key) }}
-            </v-btn>
+            <!-- Center: Desktop Nav Items with MD3 Active Indicator Pill -->
+            <div v-if="!isMobile" class="header-nav d-flex align-center justify-center ga-1">
+                <v-btn
+                    v-for="item in navItems"
+                    :key="item.key"
+                    :variant="selectedKeys.includes(item.key) ? 'flat' : 'text'"
+                    :color="selectedKeys.includes(item.key) ? 'secondary-container' : undefined"
+                    :class="selectedKeys.includes(item.key) ? 'md3-nav-pill md3-nav-pill--active' : 'md3-nav-pill'"
+                    @click="item.action()"
+                    rounded="pill"
+                    size="small"
+                >
+                    <v-icon start size="18">{{ selectedKeys.includes(item.key) ? item.activeIcon : item.icon }}</v-icon>
+                    {{ getNavLabel(item.key) }}
+                </v-btn>
             </div>
-        </template>
 
-        <!-- Right Actions -->
-        <template #append>
-            <div class="d-flex align-center ga-1 mr-2" style="min-width: 80px; justify-content: flex-end;">
+            <!-- Right: Actions -->
+            <div class="header-right d-flex align-center justify-end ga-1">
                 <!-- Theme Toggle -->
-                <v-btn variant="text" icon size="small" rounded="lg" @click="changeTheme">
-                    <v-icon size="18">{{ themeName === 'light' ? 'mdi-weather-night' : 'mdi-white-balance-sunny' }}</v-icon>
+                <v-btn variant="text" icon size="small" rounded="pill" color="on-surface-variant" @click="changeTheme">
+                    <v-icon size="20">{{ themeName === 'light' ? 'mdi-weather-night' : 'mdi-white-balance-sunny' }}</v-icon>
                 </v-btn>
 
                 <!-- Language Selector (both mobile and desktop) -->
-                <v-menu location="bottom end" :offset="12" :close-on-content-click="true" :transition="false" location-strategy="connected">
+                <v-menu location="bottom end" :offset="10" :close-on-content-click="true" location-strategy="connected">
                     <template #activator="{ props: menuProps }">
-                        <v-btn v-bind="menuProps" variant="text" size="small" rounded="lg" class="px-2">
-                            <img :src="`${config.root}flags/${getLocaleCodeAlias(locale as SupportedLocale)}.svg`" width="18" height="14" style="border-radius: 2px" />
+                        <v-btn v-bind="menuProps" variant="text" size="small" rounded="pill" class="px-2">
+                            <span class="lang-flag-frame">
+                                <img :src="`${config.root}flags/${getLocaleCodeAlias(locale as SupportedLocale)}.svg`" class="lang-flag-img" alt="" />
+                            </span>
                         </v-btn>
                     </template>
-                    <v-list density="compact" rounded="xl" elevation="3" width="200">
+                    <v-list density="compact" rounded="xl" bg-color="surface-container-low" elevation="3" width="210" class="pa-1">
                         <v-list-item
                             v-for="_locale in SupportedLocales"
                             :key="`lang-${_locale}`"
                             @click="locale = _locale as SupportedLocale; setLocale(_locale as SupportedLocale)"
                             :active="_locale === locale"
-                            rounded="lg"
-                            color="primary"
+                            rounded="pill"
+                            active-class="md3-drawer-active"
                         >
                             <template #prepend>
-                                <img :src="`${config.root}flags/${getLocaleCodeAlias(_locale)}.svg`" width="20" height="14" class="mr-3" style="border-radius: 2px" />
+                                <span class="lang-flag-frame lang-flag-frame--menu mr-3">
+                                    <img :src="`${config.root}flags/${getLocaleCodeAlias(_locale)}.svg`" class="lang-flag-img" alt="" />
+                                </span>
                             </template>
                             <v-list-item-title>{{ getLocaleName(_locale) }}</v-list-item-title>
                             <template #append v-if="_locale === locale">
@@ -322,42 +346,155 @@ const getNavLabel = (key: string) => {
                 </v-menu>
 
                 <!-- Sign In / Profile -->
-                <v-btn v-if="!loggedIn" variant="outlined" color="on-secondary" @click="login" rounded="lg" size="small" class="px-3">
-                    <v-icon start size="16">mdi-login</v-icon>
+                <v-btn
+                    v-if="!loggedIn"
+                    variant="tonal"
+                    color="primary"
+                    @click="login"
+                    rounded="pill"
+                    :icon="isMobile"
+                    size="small"
+                    :class="isMobile ? 'ml-1' : 'px-4 ml-1'"
+                    :aria-label="t('header.signIn')"
+                >
+                    <v-icon :start="!isMobile" size="16">mdi-login</v-icon>
                     <span v-if="!isMobile">{{ t('header.signIn') }}</span>
                 </v-btn>
                 <template v-else>
-                    <v-btn variant="text" @click="redirectToManagePage" icon size="small" rounded="lg">
-                        <v-avatar v-if="gravatarUrl.length !== 0" size="24">
+                    <v-btn variant="text" @click="redirectToManagePage" icon size="small" rounded="pill" class="ml-1">
+                        <v-avatar v-if="gravatarUrl.length !== 0" size="28">
                             <v-img :src="gravatarUrl" />
                         </v-avatar>
-                        <v-avatar v-else-if="person.substring(0, 1)" size="24" color="primary">
-                            <span class="text-caption font-weight-bold" style="color: white">{{ person.substring(0, 1) }}</span>
+                        <v-avatar v-else-if="person.substring(0, 1)" size="28" color="primary-container">
+                            <span class="text-caption font-weight-bold" style="color: rgb(var(--v-theme-on-primary-container))">{{ person.substring(0, 1) }}</span>
                         </v-avatar>
-                        <v-avatar v-else size="24" color="surface-variant">
-                            <v-icon size="14">mdi-account</v-icon>
+                        <v-avatar v-else size="28" color="surface-container-high">
+                            <v-icon size="16">mdi-account</v-icon>
                         </v-avatar>
                     </v-btn>
                     <v-dialog max-width="400">
                         <template #activator="{ props: dialogProps }">
-                            <v-btn v-bind="dialogProps" variant="text" icon size="small" rounded="lg">
-                                <v-icon size="18">mdi-logout</v-icon>
+                            <v-btn v-bind="dialogProps" variant="text" icon size="small" rounded="pill" color="on-surface-variant">
+                                <v-icon size="19">mdi-logout</v-icon>
                             </v-btn>
                         </template>
                         <template #default="{ isActive }">
-                            <v-card rounded="xl">
+                            <v-card rounded="xl" class="pa-2">
                                 <v-card-title class="text-h6">{{ t('header.signOut') }}</v-card-title>
-                                <v-card-text class="text-body-2 pb-2">{{ t('header.signOutConfirm') }}</v-card-text>
+                                <v-card-text class="text-body-2 pb-2 text-medium-emphasis">{{ t('header.signOutConfirm') }}</v-card-text>
                                 <v-card-actions>
                                     <v-spacer />
-                                    <v-btn variant="text" @click="isActive.value = false" rounded="xl">{{ t('common.cancel') }}</v-btn>
-                                    <v-btn color="error" variant="tonal" @click="signOut(); isActive.value = false" rounded="xl">{{ t('common.ok') }}</v-btn>
+                                    <v-btn variant="text" @click="isActive.value = false" rounded="pill">{{ t('common.cancel') }}</v-btn>
+                                    <v-btn color="error" variant="tonal" @click="signOut(); isActive.value = false" rounded="pill">{{ t('common.ok') }}</v-btn>
                                 </v-card-actions>
                             </v-card>
                         </template>
                     </v-dialog>
                 </template>
             </div>
-        </template>
+        </div>
     </v-app-bar>
 </template>
+
+<style scoped>
+.md3-app-bar {
+    transition: background-color 0.24s var(--md-easing-emphasized), border-color 0.24s ease;
+    border-bottom: 1px solid rgba(var(--v-theme-outline-variant), 0.45);
+}
+
+.md3-app-bar--scrolled {
+    border-bottom-color: rgba(var(--v-theme-outline-variant), 0.78);
+}
+
+.lang-flag-frame {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 15px;
+    border-radius: 4px;
+    overflow: hidden;
+    border: 1px solid rgba(var(--v-theme-outline), 0.28);
+    flex-shrink: 0;
+}
+
+.lang-flag-frame--menu {
+    width: 24px;
+    height: 16px;
+}
+
+.lang-flag-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center;
+    transform: scale(1.04);
+    display: block;
+}
+
+.header-inner {
+    width: 100%;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding-inline: 24px;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 12px;
+}
+
+.header-inner--mobile {
+    max-width: none;
+    padding-inline: 8px 12px;
+    display: flex;
+    justify-content: space-between;
+}
+
+.header-left {
+    justify-self: start;
+}
+
+.header-nav {
+    justify-self: center;
+}
+
+.header-right {
+    justify-self: end;
+}
+
+.header-logo {
+    height: 34px;
+    width: auto;
+    max-width: 160px;
+    display: block;
+    object-fit: contain;
+}
+
+.header-logo--mobile {
+    height: 28px;
+    max-width: 120px;
+}
+
+.md3-nav-pill {
+    padding-inline: 16px !important;
+    height: 36px !important;
+    color: rgb(var(--v-theme-on-surface-variant)) !important;
+    font-weight: 500;
+}
+
+.md3-nav-pill--active {
+    color: rgb(var(--v-theme-on-secondary-container)) !important;
+    font-weight: 600 !important;
+}
+
+.md3-nav-drawer {
+    border-top-right-radius: 24px !important;
+    border-bottom-right-radius: 24px !important;
+}
+
+:deep(.md3-drawer-active) {
+    background-color: rgb(var(--v-theme-secondary-container)) !important;
+    color: rgb(var(--v-theme-on-secondary-container)) !important;
+    font-weight: 600;
+}
+</style>

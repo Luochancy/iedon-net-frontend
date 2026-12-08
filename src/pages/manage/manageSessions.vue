@@ -21,22 +21,17 @@ import {
     makeRequest,
     RouterMetadata,
     RoutersResponse,
-    SessionMetadata,
     SessionsResponse,
     SessionStatus,
 } from "../../common/packetHandler";
-import SessionTable from "../../components/SessionTable.vue";
+import SessionWorkspace from "../../components/SessionWorkspace.vue";
+import type { SessionRow } from "../../components/SessionTable.vue";
 
-const t = useI18n().t;
+const { t } = useI18n();
 const router = useRouter();
 const loading = ref(false);
 
-interface Session extends SessionMetadata {
-    routerJoined?: RouterMetadata;
-    asn?: string;
-}
-
-const sessions: Ref<Session[]> = ref([]);
+const sessions: Ref<SessionRow[]> = ref([]);
 const routers: Ref<RouterMetadata[]> = ref([]);
 const searchKeywords = sessionMgmtSearchText;
 
@@ -61,11 +56,11 @@ const fetchSessions = async () => {
         });
         if (resp.success && resp.response) {
             const data = resp.response as SessionsResponse;
-            const newData: Session[] = [];
+            const newData: SessionRow[] = [];
             if (data && Array.isArray(data.sessions)) {
                 data.sessions.forEach((s) =>
                     newData.push({
-                        ...(s as Session),
+                        ...(s as SessionRow),
                         routerJoined: routers.value.find(
                             (r: RouterMetadata) => r.uuid === s.router
                         ),
@@ -91,7 +86,7 @@ onMounted(async () => {
 });
 
 const simpleActionHandler = async (
-    session: Session,
+    session: SessionRow,
     action:
         | "deleteSession"
         | "enableSession"
@@ -100,7 +95,6 @@ const simpleActionHandler = async (
 ) => {
     try {
         loading.value = true;
-
         await makeRequest(t, "/admin", {
             action,
             router: session.router,
@@ -114,16 +108,12 @@ const simpleActionHandler = async (
     }
 };
 
-const handleEnable = (session: Session) =>
-    simpleActionHandler(session, "enableSession");
-const handleDisable = (session: Session) =>
-    simpleActionHandler(session, "disableSession");
-const handleRemove = (session: Session) =>
-    simpleActionHandler(session, "deleteSession");
-const handleApprove = (session: Session) =>
-    simpleActionHandler(session, "approveSession");
+const handleEnable = (session: SessionRow) => simpleActionHandler(session, "enableSession");
+const handleDisable = (session: SessionRow) => simpleActionHandler(session, "disableSession");
+const handleRemove = (session: SessionRow) => simpleActionHandler(session, "deleteSession");
+const handleApprove = (session: SessionRow) => simpleActionHandler(session, "approveSession");
 
-const handleViewMetrics = (session: Session, event: MouseEvent) => {
+const handleViewMetrics = (session: SessionRow, event: MouseEvent) => {
     event.stopPropagation();
     if (
         session.status === SessionStatus.QUEUED_FOR_DELETE ||
@@ -137,7 +127,7 @@ const handleViewMetrics = (session: Session, event: MouseEvent) => {
     });
 };
 
-const handleEdit = (session: Session) => {
+const handleEdit = (session: SessionRow) => {
     router.push({
         path: `/nodes/${session.router}/edit/${session.uuid}`,
     });
@@ -149,72 +139,19 @@ const redirectToNodes = () => {
 </script>
 
 <template>
-    <div class="manage-sessions-toolbar">
-        <v-btn @click="redirectToNodes" prepend-icon="mdi-link">
-            {{ t("pages.manage.session.newPeeringSession") }}
-        </v-btn>
-        <v-btn @click="fetchSessions" class="refresh-button" prepend-icon="mdi-refresh">
-            {{ t("pages.metrics.refresh") }}
-        </v-btn>
-        <v-text-field v-model="searchKeywords" :placeholder="t('pages.manage.session.search')" class="search-input"
-            variant="solo-filled" rounded="pill" density="comfortable" bg-color="surface-container-high"
-            prepend-inner-icon="mdi-magnify" hide-details flat />
-    </div>
-    <session-table :sessions="sessions" :loading="loading" :show-asn="true" :show-actions="true" :is-admin-mode="true"
-        :search-keywords="searchKeywords" @view-metrics="handleViewMetrics" @enable="handleEnable"
-        @disable="handleDisable" @remove="handleRemove" @approve="handleApprove" @edit="handleEdit" />
+    <session-workspace
+        v-model:search-keywords="searchKeywords"
+        :sessions="sessions"
+        :routers="routers"
+        :loading="loading"
+        :is-admin-mode="true"
+        @refresh="fetchSessions"
+        @new-session="redirectToNodes"
+        @view-metrics="handleViewMetrics"
+        @enable="handleEnable"
+        @disable="handleDisable"
+        @remove="handleRemove"
+        @approve="handleApprove"
+        @edit="handleEdit"
+    />
 </template>
-
-<style scoped>
-.manage-sessions-toolbar {
-    display: flex;
-    gap: 10px;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    margin-bottom: 24px;
-}
-
-.refresh-button {
-    margin-right: auto;
-}
-
-.search-input {
-    max-width: 500px;
-    min-width: 150px;
-}
-.search-input :deep(.v-field) {
-    box-shadow: none !important;
-}
-
-@media (max-width: 768px) {
-    .manage-sessions-toolbar {
-        flex-direction: row;
-        flex-wrap: wrap;
-        justify-content: space-between;
-        gap: 8px;
-    }
-    
-    .manage-sessions-toolbar > .v-btn {
-        flex: 1 1 calc(50% - 4px);
-        min-width: 120px;
-    }
-    
-    .refresh-button {
-        margin-right: 0;
-    }
-    
-    .search-input {
-        flex: 1 1 100%;
-        max-width: 100%;
-        min-width: auto;
-        margin-top: 4px;
-    }
-}
-
-@media (max-width: 480px) {
-    .manage-sessions-toolbar {
-        margin-bottom: 10px;
-    }
-}
-</style>

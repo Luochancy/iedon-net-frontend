@@ -66,7 +66,9 @@ type ResponseData =
   | PostResponse
   | TokenRefreshResponse
   | SiteConfigDataResponse
-  | WhoisResponse;
+  | WhoisResponse
+  | CheckAgentUpdatesResponse
+  | UpdateAgentResponse;
 
 // Types for session metrics
 export type RouteMetrics = {
@@ -148,6 +150,35 @@ export type ProbeSignal = {
   nat?: boolean | null
 };
 
+export type StandardLinkType = 'wireguard' | 'openvpn' | 'ipsec' | 'gre' | 'ip6gre' | 'direct';
+export type LinkType = StandardLinkType | `ix:${string}`;
+
+export interface IxInterfaceMeta {
+  id: string;
+  name: string;
+  interface: string;
+  ipv4?: string;
+  ipv6?: string;
+  ipv6LinkLocal?: string;
+  defaultMTU: number;
+  subnet4?: string;
+  subnet6?: string;
+  note?: string;
+}
+
+export interface DirectLocalIps {
+  ipv4: string;
+  ipv6: string;
+  ipv6LinkLocal: string;
+  defaultMTU: number;
+  defaultInterface: string;
+  ixId?: string;
+  ixName?: string;
+  subnet4?: string;
+  subnet6?: string;
+  note?: string;
+}
+
 export type CurrentSessionMetadata = {
   uuid: string;
   asn: number;
@@ -155,7 +186,7 @@ export type CurrentSessionMetadata = {
   ipv4: string | null; // Can be null if not used
   ipv6: string | null; // Can be null if not used
   ipv6LinkLocal: string | null; // Can be null if not used
-  type: 'wireguard' | 'openvpn' | 'ipsec' | 'gre' | 'ip6gre' | 'direct';
+  type: LinkType;
   extensions: ('mp-bgp' | 'extended-nexthop')[];
   interface: string;
   endpoint: string | null; // Can be null if not used
@@ -163,13 +194,7 @@ export type CurrentSessionMetadata = {
   data: {
     info?: string;
     passthrough: string;
-    directLocalIps?: {
-      ipv4: string;
-      ipv6: string;
-      ipv6LinkLocal: string;
-      defaultMTU: number;
-      defaultInterface: string;
-    };
+    directLocalIps?: DirectLocalIps;
   } | '';
   mtu: number;
   policy: RoutingPolicy;
@@ -249,7 +274,7 @@ export const makeRequest = async (
 
     if (respData.code !== ResponseCode.OK) {
       handleApiError(respData.code, t, suppressErrorMessage);
-      return { success: false, status: resp.status };
+      return { success: false, status: resp.status, response: respData.data };
     }
 
     return { success: true, status: resp.status, response: respData.data };
@@ -387,13 +412,7 @@ export type RoutersResponse = {
 export type RouterInfoResponse = {
   info: string;
   passthrough: string;
-  directLocalIps?: {
-    ipv4: string;
-    ipv6: string;
-    ipv6LinkLocal: string;
-    defaultMTU: number;
-    defaultInterface: string;
-  };
+  directLocalIps?: DirectLocalIps;
 }
 
 export type SessionsResponse = {
@@ -415,19 +434,19 @@ export type RouterMetadata = {
   ipv4: string | '';
   ipv6: string | '';
   ipv6LinkLocal: string | '';
-  linkTypes:
-  (| 'wireguard'
-    | 'openvpn'
-    | 'ipsec'
-    | 'gre'
-    | 'ip6gre'
-    | 'direct')[];
+  linkTypes: LinkType[];
   extensions:
   (| 'mp-bgp'
     | 'extended-nexthop')[];
   allowedPolicies: RoutingPolicy[];
   metric?: {
     version: string; // e.g., "iEdon-PeerAPI-Agent/1.0 (linux; amd64; go1.24.4)"
+    agentVersion?: string;
+    agentCommit?: string;
+    agentOs?: string;
+    agentArch?: string;
+    remoteUpdateEnabled?: boolean;
+    ixInterfaces?: IxInterfaceMeta[];
     kernel: string; // e.g., "Linux 6.11.11-2-pve amd64"
     loadAvg: string; // e.g., "1.35 1.64 1.53"
     uptime: number; // e.g., 169829.75 (in seconds)
@@ -451,13 +470,7 @@ export type SessionMetadata = {
   ipv4: string;
   ipv6: string;
   ipv6LinkLocal: string;
-  type:
-  | 'wireguard'
-  | 'openvpn'
-  | 'ipsec'
-  | 'gre'
-  | 'ip6gre'
-  | 'direct';
+  type: LinkType;
   extensions:
   (| 'mp-bgp'
     | 'extended-nexthop')[]; interface: string,
@@ -470,7 +483,7 @@ export type SessionMetadata = {
     ipv6: ProbeSignal;
   };
   data:
-  | { info: string; passthrough: string }
+  | { info?: string; passthrough: string; directLocalIps?: DirectLocalIps }
   | '',
   bgpStatus?: {
     name: string;
@@ -505,4 +518,57 @@ export type WhoisResponse = {
   source: string;
   remarks: string;
   notify: string;
+};
+
+export type AgentReleaseAsset = {
+  name: string;
+  sha256: string;
+  size: number;
+  downloadUrl: string;
+};
+
+export type AgentReleaseInfo = {
+  tag: string;
+  name: string;
+  version: string;
+  commit: string;
+  publishedAt: string;
+  htmlUrl: string;
+  prerelease: boolean;
+  hasManifest: boolean;
+  assets: Record<string, AgentReleaseAsset>;
+  checkedAt: number;
+};
+
+export type NodeUpdateStatus = {
+  currentVersion: string;
+  currentCommit: string;
+  os: string;
+  arch: string;
+  online: boolean;
+  remoteUpdateSupported: boolean;
+  remoteUpdateEnabled: boolean;
+  updateAvailable: boolean;
+  assetAvailable: boolean;
+  targetAssetName: string;
+  targetSize: number;
+};
+
+export type CheckAgentUpdatesResponse = {
+  enabled: boolean;
+  latest: AgentReleaseInfo | null;
+  defaultDownloadMode: 'direct' | 'relay';
+  nodes: Record<string, NodeUpdateStatus>;
+};
+
+export type UpdateAgentResponse = {
+  status: string;
+  tag: string;
+  version: string;
+  commit: string;
+  previousVersion?: string;
+  previousCommit?: string;
+  mode: 'direct' | 'relay';
+  restartMode?: string;
+  size?: number;
 };
