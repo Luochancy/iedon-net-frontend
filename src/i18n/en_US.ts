@@ -363,6 +363,9 @@ peering: {
       ixLanInfo: 'Peer directly over this IX peering LAN (no tunnel endpoint or key required)',
       ixSubnet4: 'IPv4 Peering Subnet',
       ixSubnet6: 'IPv6 Peering Subnet',
+      ixFixedMtuHint: 'Fixed by the shared physical/IX interface',
+      ixFamilyUnsupported: 'Not enabled on this IX',
+      ixSubnetHint: 'Must be within {subnet}',
       thankYou: 'Thank you',
       step4Introduction: 'We are configuring your session. Check your peering status later.',
       step4IntroductionReview: 'This session requires manual review. We will process your request shortly.',
@@ -571,6 +574,8 @@ peering: {
           customPlaceholder: 'e.g. dn42ix-hk',
           add: 'Add IX',
           invalidId: 'Invalid IX ID (use letters, digits, - or _, max 32 chars).',
+          notReportedBadge: 'Not reported by Agent',
+          notReportedHint: 'This IX is missing from the latest agent heartbeat; peering requests will fail until [[ix]] is configured in config.toml.',
         },
       }
     },

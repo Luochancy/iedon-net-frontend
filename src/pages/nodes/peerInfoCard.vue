@@ -103,7 +103,11 @@ onUnmounted(cleanupCodeListeners)
 </script>
 
 <template>
-    <div ref="cardRef" class="peer-info-box pa-4 mb-4">
+    <div
+        v-if="!isDirectLike || siteConfig.netAsn || props.router.description || props.routerInfo?.info"
+        ref="cardRef"
+        class="peer-info-box pa-4 mb-4"
+    >
         <div class="d-flex align-center ga-2 mb-3">
             <v-icon size="18" color="primary">mdi-server-network</v-icon>
             <h3 class="text-subtitle-2 font-weight-semibold">{{ t('pages.peering.step2Introduction') }}</h3>
@@ -114,21 +118,23 @@ onUnmounted(cleanupCodeListeners)
                 ASN {{ siteConfig.netAsn }}
                 <v-icon end size="12">mdi-content-copy</v-icon>
             </v-chip>
-            <v-chip v-if="props.router.ipv4" variant="tonal" rounded="lg" size="small" @click="copyToClipboard(props.router.ipv4)" class="cursor-pointer font-mono">
-                V4 {{ props.router.ipv4 }}
-                <v-icon end size="12">mdi-content-copy</v-icon>
-            </v-chip>
-            <v-chip v-if="props.router.ipv6" variant="tonal" rounded="lg" size="small" @click="copyToClipboard(props.router.ipv6)" class="cursor-pointer font-mono">
-                V6 {{ props.router.ipv6 }}
-                <v-icon end size="12">mdi-content-copy</v-icon>
-            </v-chip>
-            <v-chip v-if="props.router.ipv6LinkLocal" variant="tonal" rounded="lg" size="small" @click="copyToClipboard(props.router.ipv6LinkLocal)" class="cursor-pointer font-mono">
-                LL {{ props.router.ipv6LinkLocal }}
-                <v-icon end size="12">mdi-content-copy</v-icon>
-            </v-chip>
+            <template v-if="!isDirectLike">
+                <v-chip v-if="props.router.ipv4" variant="tonal" rounded="lg" size="small" @click="copyToClipboard(props.router.ipv4)" class="cursor-pointer font-mono">
+                    V4 {{ props.router.ipv4 }}
+                    <v-icon end size="12">mdi-content-copy</v-icon>
+                </v-chip>
+                <v-chip v-if="props.router.ipv6" variant="tonal" rounded="lg" size="small" @click="copyToClipboard(props.router.ipv6)" class="cursor-pointer font-mono">
+                    V6 {{ props.router.ipv6 }}
+                    <v-icon end size="12">mdi-content-copy</v-icon>
+                </v-chip>
+                <v-chip v-if="props.router.ipv6LinkLocal" variant="tonal" rounded="lg" size="small" @click="copyToClipboard(props.router.ipv6LinkLocal)" class="cursor-pointer font-mono">
+                    LL {{ props.router.ipv6LinkLocal }}
+                    <v-icon end size="12">mdi-content-copy</v-icon>
+                </v-chip>
+            </template>
         </div>
 
-        <p class="text-caption text-medium-emphasis mb-2">{{ t('pages.peering.v4v6force') }}</p>
+        <p v-if="!isDirectLike" class="text-caption text-medium-emphasis mb-2">{{ t('pages.peering.v4v6force') }}</p>
 
         <div v-if="props.router.description" class="desc text-body-2" v-html="md.render(parseI18nContent(props.router.description, locale))"></div>
         <div v-if="props.routerInfo?.info" class="desc text-body-2 mt-2" v-html="md.render(props.routerInfo.info)"></div>

@@ -48,7 +48,33 @@ export function findRouterIxMeta(
 export function formatIxName(rawName: string): string {
   const name = rawName.trim()
   if (!name) return 'IX'
-  return /\bix\b|ix$/i.test(name) || /ix/i.test(name) ? name : `IX · ${name}`
+  return /\bix\b|ix$|[-_]ix\b|\w+ix[-_]/i.test(name) ? name : `IX · ${name}`
+}
+
+export function resolveSessionLocalIps(
+  router?: RouterMetadata | null,
+  linkType?: string | null,
+  sessionData?: any
+): { ipv4: string; ipv6: string; ipv6LinkLocal: string } {
+  if (isDirectLikeLinkType(linkType)) {
+    const directIps =
+      sessionData && typeof sessionData === 'object'
+        ? sessionData?.directLocalIps
+        : null
+    const ixMeta = findRouterIxMeta(router, linkType)
+    if (directIps || ixMeta) {
+      return {
+        ipv4: directIps?.ipv4 || ixMeta?.ipv4 || '',
+        ipv6: directIps?.ipv6 || ixMeta?.ipv6 || '',
+        ipv6LinkLocal: directIps?.ipv6LinkLocal || ixMeta?.ipv6LinkLocal || '',
+      }
+    }
+  }
+  return {
+    ipv4: router?.ipv4 || '',
+    ipv6: router?.ipv6 || '',
+    ipv6LinkLocal: router?.ipv6LinkLocal || '',
+  }
 }
 
 export function getLinkTypeDisplayLabel(

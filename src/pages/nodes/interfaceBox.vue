@@ -16,7 +16,7 @@ See the LICENSE file in the project root for details.
 import { useI18n } from 'vue-i18n'
 import { IPV4_REGEX, IPV6_REGEX } from '../../common/helper'
 import { RouterInfoResponse, RouterMetadata } from '../../common/packetHandler'
-import { isDirectLikeLinkType } from '../../common/linkType'
+import { isDirectLikeLinkType, isIxLinkType } from '../../common/linkType'
 import PeerInfoCard from './peerInfoCard.vue'
 import { computed, ref } from 'vue'
 
@@ -84,7 +84,16 @@ const props = defineProps<{
 const { t } = useI18n()
 
 const isDirectLike = computed(() => isDirectLikeLinkType(props.preferenceForm.linkType))
+const isIx = computed(() => isIxLinkType(props.preferenceForm.linkType))
 const isGre = computed(() => props.preferenceForm.linkType === 'gre' || props.preferenceForm.linkType === 'ip6gre')
+
+const ixLocalIps = computed(() => (isIx.value ? props.routerInfo?.directLocalIps || null : null))
+const ixStrictFamilies = computed(() => Boolean(isIx.value && ixLocalIps.value && !ixLocalIps.value.managePeerIP))
+const ixAllowsIpv4 = computed(() => !ixStrictFamilies.value || Boolean(ixLocalIps.value?.ipv4))
+const ixAllowsIpv6 = computed(() => !ixStrictFamilies.value || Boolean(ixLocalIps.value?.ipv6))
+const ixAllowsIpv6LinkLocal = computed(() => !ixStrictFamilies.value || Boolean(ixLocalIps.value?.ipv6LinkLocal))
+const ixSubnet4 = computed(() => ixLocalIps.value?.subnet4 || '')
+const ixSubnet6 = computed(() => ixLocalIps.value?.subnet6 || '')
 
 const mtuPresets = computed(() => {
     const set = new Set<number>([1420, 1456, 1476, 1500])
@@ -94,6 +103,18 @@ const mtuPresets = computed(() => {
 })
 
 const checkAndContinue = () => {
+    if (!ixAllowsIpv4.value) {
+        props.interfaceForm.useIpv4 = false
+        props.interfaceForm.ipv4 = ''
+    }
+    if (!ixAllowsIpv6.value) {
+        props.interfaceForm.useIpv6 = false
+        props.interfaceForm.ipv6 = ''
+    }
+    if (!ixAllowsIpv6LinkLocal.value) {
+        props.interfaceForm.useIpv6LinkLocal = false
+        props.interfaceForm.ipv6LinkLocal = ''
+    }
     props.interfaceForm.ipv4 = props.interfaceForm.useIpv4 ? props.interfaceForm.ipv4.trim() : ''
     props.interfaceForm.ipv6 = props.interfaceForm.useIpv6 ? props.interfaceForm.ipv6.trim() : ''
     props.interfaceForm.ipv6LinkLocal = props.interfaceForm.useIpv6LinkLocal ? props.interfaceForm.ipv6LinkLocal.trim() : ''
@@ -103,6 +124,10 @@ const checkAndContinue = () => {
     if (isDirectLike.value) {
         props.interfaceForm.endpoint = ''
         props.interfaceForm.credential = ''
+        const fixedMtu = props.routerInfo?.directLocalIps?.defaultMTU
+        if (fixedMtu && fixedMtu >= 1280 && fixedMtu <= 9999) {
+            props.interfaceForm.mtu = fixedMtu
+        }
     } else if (isGre.value) {
         props.interfaceForm.credential = ''
     }
@@ -186,17 +211,31 @@ const checkAndContinue = () => {
 
             <!-- IPv4 -->
             <div class="proto-row mb-3">
-                <v-switch v-model="props.interfaceForm.useIpv4" :label="t('pages.peering.useIpv4')" color="primary" density="compact" hide-details />
+                <div class="d-flex align-center flex-wrap ga-2">
+                    <v-switch
+                        v-model="props.interfaceForm.useIpv4"
+                        :label="t('pages.peering.useIpv4')"
+                        :disabled="!ixAllowsIpv4"
+                        color="primary"
+                        density="compact"
+                        hide-details
+                    />
+                    <v-chip v-if="!ixAllowsIpv4" size="x-small" variant="tonal" rounded="lg">
+                        {{ t('pages.peering.ixFamilyUnsupported') }}
+                    </v-chip>
+                </div>
                 <v-expand-transition>
-                    <div v-if="props.interfaceForm.useIpv4" class="mt-2">
+                    <div v-if="props.interfaceForm.useIpv4 && ixAllowsIpv4" class="mt-2">
                         <v-text-field
                             v-model="props.interfaceForm.ipv4"
                             :label="t('pages.peering.ipv4')"
                             variant="outlined"
                             rounded="lg"
                             density="comfortable"
-                            hide-details
-                            placeholder="172.20.x.x"
+                            :hint="ixSubnet4 ? t('pages.peering.ixSubnetHint', { subnet: ixSubnet4 }) : undefined"
+                            :persistent-hint="!!ixSubnet4"
+                            :hide-details="!ixSubnet4"
+                            :placeholder="ixSubnet4 || '172.20.x.x'"
                         />
                     </div>
                 </v-expand-transition>
@@ -204,17 +243,31 @@ const checkAndContinue = () => {
 
             <!-- IPv6 -->
             <div class="proto-row mb-3">
-                <v-switch v-model="props.interfaceForm.useIpv6" :label="t('pages.peering.useIpv6')" color="primary" density="compact" hide-details />
+                <div class="d-flex align-center flex-wrap ga-2">
+                    <v-switch
+                        v-model="props.interfaceForm.useIpv6"
+                        :label="t('pages.peering.useIpv6')"
+                        :disabled="!ixAllowsIpv6"
+                        color="primary"
+                        density="compact"
+                        hide-details
+                    />
+                    <v-chip v-if="!ixAllowsIpv6" size="x-small" variant="tonal" rounded="lg">
+                        {{ t('pages.peering.ixFamilyUnsupported') }}
+                    </v-chip>
+                </div>
                 <v-expand-transition>
-                    <div v-if="props.interfaceForm.useIpv6" class="mt-2">
+                    <div v-if="props.interfaceForm.useIpv6 && ixAllowsIpv6" class="mt-2">
                         <v-text-field
                             v-model="props.interfaceForm.ipv6"
                             :label="t('pages.peering.ipv6')"
                             variant="outlined"
                             rounded="lg"
                             density="comfortable"
-                            hide-details
-                            placeholder="fd42::x"
+                            :hint="ixSubnet6 ? t('pages.peering.ixSubnetHint', { subnet: ixSubnet6 }) : undefined"
+                            :persistent-hint="!!ixSubnet6"
+                            :hide-details="!ixSubnet6"
+                            :placeholder="ixSubnet6 || 'fd42::x'"
                         />
                     </div>
                 </v-expand-transition>
@@ -222,9 +275,21 @@ const checkAndContinue = () => {
 
             <!-- IPv6 Link-Local -->
             <div class="proto-row">
-                <v-switch v-model="props.interfaceForm.useIpv6LinkLocal" :label="t('pages.peering.useIpv6LinkLocal')" color="primary" density="compact" hide-details />
+                <div class="d-flex align-center flex-wrap ga-2">
+                    <v-switch
+                        v-model="props.interfaceForm.useIpv6LinkLocal"
+                        :label="t('pages.peering.useIpv6LinkLocal')"
+                        :disabled="!ixAllowsIpv6LinkLocal"
+                        color="primary"
+                        density="compact"
+                        hide-details
+                    />
+                    <v-chip v-if="!ixAllowsIpv6LinkLocal" size="x-small" variant="tonal" rounded="lg">
+                        {{ t('pages.peering.ixFamilyUnsupported') }}
+                    </v-chip>
+                </div>
                 <v-expand-transition>
-                    <div v-if="props.interfaceForm.useIpv6LinkLocal" class="mt-2">
+                    <div v-if="props.interfaceForm.useIpv6LinkLocal && ixAllowsIpv6LinkLocal" class="mt-2">
                         <v-text-field
                             v-model="props.interfaceForm.ipv6LinkLocal"
                             :label="t('pages.peering.ipv6LinkLocal')"
@@ -267,34 +332,47 @@ const checkAndContinue = () => {
 
         <!-- MTU -->
         <div class="form-card mb-4">
-            <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
-                <span class="section-label">{{ t('pages.peering.mtu') }}</span>
-                <div class="d-flex flex-wrap ga-1">
-                    <v-chip
-                        v-for="preset in mtuPresets"
-                        :key="preset"
-                        size="x-small"
-                        rounded="lg"
-                        :variant="props.interfaceForm.mtu === preset ? 'flat' : 'outlined'"
-                        :color="props.interfaceForm.mtu === preset ? 'primary' : undefined"
-                        class="font-mono cursor-pointer"
-                        @click="props.interfaceForm.mtu = preset"
-                    >
-                        {{ preset }}
+            <template v-if="isDirectLike">
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+                    <div>
+                        <div class="section-label">{{ t('pages.peering.mtu') }}</div>
+                        <div class="text-caption text-medium-emphasis mt-1">{{ t('pages.peering.ixFixedMtuHint') }}</div>
+                    </div>
+                    <v-chip size="small" variant="tonal" color="primary" rounded="lg" class="font-mono font-weight-semibold">
+                        MTU {{ props.interfaceForm.mtu }}
                     </v-chip>
                 </div>
-            </div>
-            <v-text-field
-                v-model.number="props.interfaceForm.mtu"
-                variant="outlined"
-                rounded="lg"
-                density="comfortable"
-                :label="t('pages.peering.mtu')"
-                type="number"
-                :min="1280"
-                :max="9999"
-                hide-details
-            />
+            </template>
+            <template v-else>
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                    <span class="section-label">{{ t('pages.peering.mtu') }}</span>
+                    <div class="d-flex flex-wrap ga-1">
+                        <v-chip
+                            v-for="preset in mtuPresets"
+                            :key="preset"
+                            size="x-small"
+                            rounded="lg"
+                            :variant="props.interfaceForm.mtu === preset ? 'flat' : 'outlined'"
+                            :color="props.interfaceForm.mtu === preset ? 'primary' : undefined"
+                            class="font-mono cursor-pointer"
+                            @click="props.interfaceForm.mtu = preset"
+                        >
+                            {{ preset }}
+                        </v-chip>
+                    </div>
+                </div>
+                <v-text-field
+                    v-model.number="props.interfaceForm.mtu"
+                    variant="outlined"
+                    rounded="lg"
+                    density="comfortable"
+                    :label="t('pages.peering.mtu')"
+                    type="number"
+                    :min="1280"
+                    :max="9999"
+                    hide-details
+                />
+            </template>
         </div>
 
         <div class="d-flex justify-center mt-6 ga-3">

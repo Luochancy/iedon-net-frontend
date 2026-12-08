@@ -18,7 +18,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { showSnackbar, ASN_MAX, ASN_MIN, isAdmin, loggedIn, registerPageTitle } from '../../common/helper'
 import { CurrentSessionMetadata, GetCurrentSessionResponse, makeRequest, RouterInfoResponse, RouterMetadata, RoutersResponse, RoutingPolicy } from '../../common/packetHandler'
-import { findRouterIxMeta, isDirectLikeLinkType } from '../../common/linkType'
+import { findRouterIxMeta, isDirectLikeLinkType, isIxLinkType } from '../../common/linkType'
 import RouterLocationAvatar from '../../components/RouterLocationAvatar.vue'
 import stepsBar from './stepsBar.vue'
 import preferenceBox from './preferenceBox.vue'
@@ -118,6 +118,16 @@ onMounted(async () => {
         loading.value = true
         node.value = await fetchRouterByUuid()
         loading.value = false
+    } else {
+        // Always refresh router metadata in background so newly enabled IX / ixInterfaces are never stale
+        fetchRouterByUuid().then((fresh) => {
+            if (!fresh) return
+            node.value = fresh
+            if (!isEditMode && fresh.linkTypes?.length && !(fresh.linkTypes as string[]).includes(preferenceForm.value.linkType)) {
+                preferenceForm.value.linkType = fresh.linkTypes[0]
+                interfaceForm.value.mtu = getDefaultMtuForLinkType(preferenceForm.value.linkType)
+            }
+        })
     }
     if (!node.value) {
         showSnackbar(t('pages.peering.couldNotGetData'), 'error')
@@ -191,8 +201,9 @@ const getRouterInfo = async () => {
     try {
         loading.value = true
 
-        // If user chose to reuse existing config and we have old router info, use it
-        if (isEditMode && reuseExistingConfig.value && oldRouterInfo.value) {
+        // If user chose to reuse existing config (tunnel port/endpoint) and we have old router info, use it.
+        // For Direct/IX there is no port allocation, so always fetch fresh LAN IPs / subnet / MTU from agent.
+        if (isEditMode && reuseExistingConfig.value && oldRouterInfo.value && !isDirectLikeLinkType(preferenceForm.value.linkType)) {
             routerInfo.value = oldRouterInfo.value
         } else {
             // Get new router info from server
@@ -214,8 +225,28 @@ const getRouterInfo = async () => {
                 const data = resp.response as RouterInfoResponse
                 if (data) {
                     routerInfo.value = data
-                    if (!isEditMode && isDirectLikeLinkType(preferenceForm.value.linkType) && data.directLocalIps?.defaultMTU) {
-                        interfaceForm.value.mtu = data.directLocalIps.defaultMTU
+                    if (isDirectLikeLinkType(preferenceForm.value.linkType) && data.directLocalIps) {
+                        const ips = data.directLocalIps
+                        if (ips.defaultMTU) {
+                            interfaceForm.value.mtu = ips.defaultMTU
+                        }
+                        if (isIxLinkType(preferenceForm.value.linkType) && !ips.managePeerIP) {
+                            const hasV4 = Boolean(ips.ipv4)
+                            const hasV6 = Boolean(ips.ipv6)
+                            const hasV6LL = Boolean(ips.ipv6LinkLocal)
+                            if (!isEditMode) {
+                                interfaceForm.value.useIpv4 = hasV4
+                                interfaceForm.value.useIpv6 = hasV6
+                                interfaceForm.value.useIpv6LinkLocal = hasV6LL
+                            } else {
+                                if (!hasV4) interfaceForm.value.useIpv4 = false
+                                if (!hasV6) interfaceForm.value.useIpv6 = false
+                                if (!hasV6LL) interfaceForm.value.useIpv6LinkLocal = false
+                            }
+                            if (!hasV4) interfaceForm.value.ipv4 = ''
+                            if (!hasV6) interfaceForm.value.ipv6 = ''
+                            if (!hasV6LL) interfaceForm.value.ipv6LinkLocal = ''
+                        }
                     }
                 }
             }

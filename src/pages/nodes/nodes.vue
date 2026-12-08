@@ -245,7 +245,17 @@ const filteredRouters = computed(() => {
             (router.name?.toLowerCase().includes(keywords)) ||
             (router.ipv4?.includes(searchKeywords.value)) ||
             (router.ipv6?.toLowerCase().includes(keywords)) ||
-            (router.ipv6LinkLocal?.toLowerCase().includes(keywords))
+            (router.ipv6LinkLocal?.toLowerCase().includes(keywords)) ||
+            (router.linkTypes?.some(lt =>
+                lt.toLowerCase().includes(keywords) ||
+                getConnectionTypeLabel(lt, router).toLowerCase().includes(keywords)
+            )) ||
+            (router.metric?.ixInterfaces?.some(ix =>
+                ix.id.toLowerCase().includes(keywords) ||
+                ix.name.toLowerCase().includes(keywords) ||
+                (ix.ipv4 || '').includes(searchKeywords.value) ||
+                (ix.ipv6 || '').toLowerCase().includes(keywords)
+            ))
         )
     }
 

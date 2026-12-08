@@ -220,11 +220,6 @@ const formatUptime = (seconds: number) => {
     return `${mins}m`
 }
 
-const linkTypeLabels: Record<string, string> = {
-    wireguard: 'WG', openvpn: 'OVPN', ipsec: 'IPSec',
-    gre: 'GRE', ip6gre: 'GRE6', direct: 'Direct',
-}
-
 const policyLabels = computed(() => ({
     [RoutingPolicy.FULL]: t('pages.peering.routingPolicyTypes.FULL'),
     [RoutingPolicy.TRANSIT]: t('pages.peering.routingPolicyTypes.TRANSIT'),
@@ -787,6 +782,10 @@ const saveEdit = async () => {
                                         <div>Interface: {{ ix.interface }} · MTU {{ ix.defaultMTU }}</div>
                                         <div v-if="ix.ipv4">IPv4: {{ ix.ipv4 }} <span v-if="ix.subnet4">({{ ix.subnet4 }})</span></div>
                                         <div v-if="ix.ipv6">IPv6: {{ ix.ipv6 }} <span v-if="ix.subnet6">({{ ix.subnet6 }})</span></div>
+                                        <div v-if="ix.ipv6LinkLocal">Link-Local: {{ ix.ipv6LinkLocal }}</div>
+                                    </div>
+                                    <div v-if="ix.note" class="text-caption text-medium-emphasis mt-2">
+                                        {{ ix.note }}
                                     </div>
                                 </div>
                             </v-col>
@@ -797,28 +796,35 @@ const saveEdit = async () => {
 
                         <!-- Manually configured / offline IX entries already enabled on this node -->
                         <div v-if="extraEnabledIxIds.length > 0" class="d-flex flex-wrap align-center ga-2 mb-3">
-                            <v-chip
+                            <v-tooltip
                                 v-for="id in extraEnabledIxIds"
                                 :key="id"
-                                size="small"
-                                variant="tonal"
-                                color="primary"
-                                rounded="pill"
-                                closable
-                                :disabled="ixSaving"
-                                class="font-mono"
-                                prepend-icon="mdi-swap-horizontal-bold"
-                                @click:close="toggleIxOnNode(id, false)"
+                                :text="t('pages.manage.nodes.ix.notReportedHint')"
+                                location="top"
                             >
-                                ix:{{ id }}
-                            </v-chip>
+                                <template #activator="{ props: tp }">
+                                    <v-chip
+                                        v-bind="tp"
+                                        size="small"
+                                        variant="tonal"
+                                        color="warning"
+                                        rounded="pill"
+                                        closable
+                                        :disabled="ixSaving"
+                                        class="font-mono"
+                                        prepend-icon="mdi-alert-outline"
+                                        @click:close="toggleIxOnNode(id, false)"
+                                    >
+                                        ix:{{ id }} · {{ t('pages.manage.nodes.ix.notReportedBadge') }}
+                                    </v-chip>
+                                </template>
+                            </v-tooltip>
                         </div>
 
                         <!-- Inline manual add IX ID -->
                         <div class="d-flex align-center flex-wrap ga-2 mt-2">
                             <v-text-field
                                 v-model="customIxId"
-                                prefix="ix:"
                                 variant="outlined"
                                 rounded="lg"
                                 density="compact"
@@ -827,7 +833,11 @@ const saveEdit = async () => {
                                 :placeholder="t('pages.manage.nodes.ix.customPlaceholder')"
                                 style="max-width: 280px"
                                 @keyup.enter="addCustomIxOnNode"
-                            />
+                            >
+                                <template #prepend-inner>
+                                    <span class="ix-input-prefix font-mono">ix:</span>
+                                </template>
+                            </v-text-field>
                             <v-btn
                                 size="small"
                                 variant="tonal"
@@ -1024,6 +1034,16 @@ const saveEdit = async () => {
     border-radius: 6px;
     background-color: rgb(var(--v-theme-surface-container-low));
     color: rgb(var(--v-theme-on-surface));
+}
+.ix-input-prefix {
+    padding: 1px 6px;
+    margin-right: 4px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    background-color: rgb(var(--v-theme-surface-container-high));
+    color: rgb(var(--v-theme-on-surface-variant));
+    user-select: none;
 }
 .min-width-0 {
     min-width: 0;

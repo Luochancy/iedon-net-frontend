@@ -362,6 +362,9 @@ peering: {
       ixLanInfo: 'この専用 IX インターフェース経由で直接 BGP ピアリングします（トンネル設定・鍵は不要）',
       ixSubnet4: 'IPv4 ピアリングサブネット',
       ixSubnet6: 'IPv6 ピアリングサブネット',
+      ixFixedMtuHint: '共有物理/IX インターフェースにより固定（変更不要）',
+      ixFamilyUnsupported: 'この IX では無効',
+      ixSubnetHint: '{subnet} 内のアドレスを指定',
       thankYou: 'ありがとうございます',
       step4Introduction: 'セッションを設定中です。後ほどピアリング状況をご確認ください。',
       step4IntroductionReview: 'このセッションはスタッフ審査が必要です。後ほど対応いたします。',
@@ -571,6 +574,8 @@ peering: {
           customPlaceholder: '例: dn42ix-hk',
           add: 'IX を追加',
           invalidId: 'IX ID の形式が不正です（英数字・-・_ のみ、最大 32 文字）。',
+          notReportedBadge: 'Agent 未報告',
+          notReportedHint: 'この IX は最新の Agent ハートビートに含まれていません。config.toml に [[ix]] を設定するまでピアリングは失敗します。',
         },
       }
     },

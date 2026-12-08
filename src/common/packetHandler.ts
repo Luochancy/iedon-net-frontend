@@ -163,6 +163,7 @@ export interface IxInterfaceMeta {
   defaultMTU: number;
   subnet4?: string;
   subnet6?: string;
+  managePeerIP?: boolean;
   note?: string;
 }
 
@@ -176,6 +177,7 @@ export interface DirectLocalIps {
   ixName?: string;
   subnet4?: string;
   subnet6?: string;
+  managePeerIP?: boolean;
   note?: string;
 }
 

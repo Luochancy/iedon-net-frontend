@@ -18,7 +18,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { isAdmin } from '../../common/helper'
 import { RouterMetadata, RoutingPolicy } from '../../common/packetHandler'
-import { findRouterIxMeta, getLinkTypeDisplayLabel, isIxLinkType } from '../../common/linkType'
+import { findRouterIxMeta, getLinkTypeDisplayLabel, isDirectLikeLinkType, isIxLinkType } from '../../common/linkType'
 
 const props = defineProps<{
     router: RouterMetadata,
@@ -256,8 +256,8 @@ onUnmounted(() => {
             </div>
         </div>
 
-        <!-- Reuse existing config option for edit mode -->
-        <div v-if="props.isEditMode && props.existingSession?.type === props.preferenceForm.linkType" class="mb-5">
+        <!-- Reuse existing config option for edit mode (only applies to tunnels with port/endpoint assignments) -->
+        <div v-if="props.isEditMode && props.existingSession?.type === props.preferenceForm.linkType && !isDirectLikeLinkType(props.preferenceForm.linkType)" class="mb-5">
             <v-checkbox
                 :model-value="props.reuseExistingConfig"
                 @update:model-value="(val: boolean | null) => updateReuseConfig(val ?? false)"

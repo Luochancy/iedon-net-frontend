@@ -362,6 +362,9 @@ peering: {
       ixLanInfo: '通过以下独立 IX 接口直接建立 BGP 对等（无需配置隧道端点与密钥）',
       ixSubnet4: 'IPv4 对等子网',
       ixSubnet6: 'IPv6 对等子网',
+      ixFixedMtuHint: '由共享物理/IX 接口固定，无需修改',
+      ixFamilyUnsupported: '此 IX 未启用该地址族',
+      ixSubnetHint: '需位于 {subnet} 内',
       thankYou: '感谢',
       step4Introduction: '正在配置您的会话，请稍后查看互联状态。',
       step4IntroductionReview: '此会话需人工审核，我们将尽快处理您的请求。',
@@ -570,6 +573,8 @@ peering: {
           customPlaceholder: '例如 dn42ix-hk',
           add: '添加 IX',
           invalidId: 'IX ID 格式无效（仅支持字母、数字、- 或 _，最多 32 位）。',
+          notReportedBadge: 'Agent 未上报',
+          notReportedHint: '该 IX 未出现在节点最新心跳中，对端发起互联将失败，请确认节点 config.toml 已配置对应 [[ix]]。',
         },
       }
     },

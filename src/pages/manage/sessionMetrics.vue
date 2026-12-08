@@ -29,7 +29,7 @@ import {
     GetCurrentSessionResponse, RoutingPolicy, SessionStatus, BGPMetric
 } from '../../common/packetHandler'
 import RouterLocationAvatar from '../../components/RouterLocationAvatar.vue'
-import { getLinkTypeDisplayLabel } from '../../common/linkType'
+import { getLinkTypeDisplayLabel, resolveSessionLocalIps } from '../../common/linkType'
 import config from '../../config'
 
 //@ts-ignore
@@ -312,15 +312,16 @@ const sessionFields = computed<InfoField[]>(() => {
 const networkPairs = computed<IpPairField[]>(() => {
     const r = routerInfo.value
     const m = sessionMetadata.value
+    const localIps = resolveSessionLocalIps(r, m?.type, m?.data)
     const pairs: IpPairField[] = []
-    if (r?.ipv4 || m?.ipv4) {
-        pairs.push({ key: 'ipv4', label: t('pages.metrics.ipv4Address'), server: r?.ipv4 || '', user: m?.ipv4 || '' })
+    if (localIps.ipv4 || m?.ipv4) {
+        pairs.push({ key: 'ipv4', label: t('pages.metrics.ipv4Address'), server: localIps.ipv4, user: m?.ipv4 || '' })
     }
-    if (r?.ipv6 || m?.ipv6) {
-        pairs.push({ key: 'ipv6', label: t('pages.metrics.ipv6Address'), server: r?.ipv6 || '', user: m?.ipv6 || '' })
+    if (localIps.ipv6 || m?.ipv6) {
+        pairs.push({ key: 'ipv6', label: t('pages.metrics.ipv6Address'), server: localIps.ipv6, user: m?.ipv6 || '' })
     }
-    if (r?.ipv6LinkLocal || m?.ipv6LinkLocal) {
-        pairs.push({ key: 'ipv6ll', label: t('pages.metrics.ipv6LinkLocal'), server: r?.ipv6LinkLocal || '', user: m?.ipv6LinkLocal || '' })
+    if (localIps.ipv6LinkLocal || m?.ipv6LinkLocal) {
+        pairs.push({ key: 'ipv6ll', label: t('pages.metrics.ipv6LinkLocal'), server: localIps.ipv6LinkLocal, user: m?.ipv6LinkLocal || '' })
     }
     return pairs
 })

@@ -299,11 +299,6 @@ const formatUptime = (seconds: number | undefined) => {
     return `${mins}m`
 }
 
-const linkTypeLabels: Record<string, string> = {
-    wireguard: 'WG', openvpn: 'OVPN', ipsec: 'IPSec',
-    gre: 'GRE', ip6gre: 'GRE6', direct: 'Direct',
-}
-
 const getNodeStatus = (item: RouterMetadata): { label: string; color: string } => {
     const online = isAgentOnline(item)
     const full = item.sessionCount >= item.sessionCapacity

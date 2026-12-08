@@ -106,40 +106,53 @@ const formatIxMetaSummary = (ix: IxInterfaceMeta) => {
         </div>
 
         <!-- Manually added or offline IX entries already present in linkTypes -->
-        <div v-if="extraEnabledIx.length > 0" class="d-flex flex-wrap ga-1 mb-2">
-            <v-chip
+        <div v-if="extraEnabledIx.length > 0" class="d-flex flex-wrap align-center ga-2 mb-2">
+            <v-tooltip
                 v-for="id in extraEnabledIx"
                 :key="id"
-                size="small"
-                variant="tonal"
-                color="secondary"
-                closable
-                class="font-mono"
-                @click:close="toggleIx(id, false)"
+                :text="t('pages.manage.nodes.ix.notReportedHint')"
+                location="top"
             >
-                ix:{{ id }}
-            </v-chip>
+                <template #activator="{ props: tp }">
+                    <v-chip
+                        v-bind="tp"
+                        size="small"
+                        variant="tonal"
+                        color="warning"
+                        closable
+                        class="font-mono"
+                        prepend-icon="mdi-alert-outline"
+                        @click:close="toggleIx(id, false)"
+                    >
+                        ix:{{ id }} · {{ t('pages.manage.nodes.ix.notReportedBadge') }}
+                    </v-chip>
+                </template>
+            </v-tooltip>
         </div>
 
         <!-- Manual add input (e.g. before first agent heartbeat) -->
-        <div class="d-flex align-center ga-2 mt-2">
+        <div class="d-flex align-center flex-wrap ga-2 mt-2">
             <v-text-field
                 v-model="customIxId"
-                prefix="ix:"
                 variant="outlined"
                 rounded="lg"
                 density="compact"
                 hide-details
                 :placeholder="t('pages.manage.nodes.ix.customPlaceholder')"
-                style="max-width: 260px"
+                style="max-width: 280px"
                 @keyup.enter="addCustomIx"
-            />
+            >
+                <template #prepend-inner>
+                    <span class="ix-input-prefix font-mono">ix:</span>
+                </template>
+            </v-text-field>
             <v-btn
                 size="small"
                 variant="tonal"
                 color="secondary"
                 rounded="pill"
                 prepend-icon="mdi-plus"
+                :disabled="!customIxId.trim()"
                 @click="addCustomIx"
             >
                 {{ t('pages.manage.nodes.ix.add') }}
@@ -158,5 +171,15 @@ const formatIxMetaSummary = (ix: IxInterfaceMeta) => {
     border-radius: 6px;
     background-color: rgb(var(--v-theme-surface-container-high));
     color: rgb(var(--v-theme-on-surface));
+}
+.ix-input-prefix {
+    padding: 1px 6px;
+    margin-right: 4px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    background-color: rgb(var(--v-theme-surface-container-high));
+    color: rgb(var(--v-theme-on-surface-variant));
+    user-select: none;
 }
 </style>
