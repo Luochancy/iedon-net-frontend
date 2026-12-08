@@ -68,7 +68,9 @@ type ResponseData =
   | SiteConfigDataResponse
   | WhoisResponse
   | CheckAgentUpdatesResponse
-  | UpdateAgentResponse;
+  | UpdateAgentResponse
+  | SetRouterResponse
+  | TestRouterResponse;
 
 // Types for session metrics
 export type RouteMetrics = {
@@ -573,4 +575,21 @@ export type UpdateAgentResponse = {
   mode: 'direct' | 'relay';
   restartMode?: string;
   size?: number;
+};
+
+export type SetRouterResponse = {
+  router?: string | null;
+};
+
+export type TestRouterResponse = {
+  reachable: boolean;
+  authenticated: boolean;
+  httpStatus: number | null;
+  latencyMs: number;
+  sessionCount: number | null;
+  error: string | null;
+  heartbeatOnline: boolean;
+  heartbeatTimestamp: number | null;
+  agentVersion: string | null;
+  ixInterfaces: IxInterfaceMeta[] | null;
 };

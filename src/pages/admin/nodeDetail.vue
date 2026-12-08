@@ -13,14 +13,14 @@ import { onMounted, onUnmounted, Ref, ref, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
-    loggedIn, isAdmin, nullOrEmpty, registerPageTitle, showSnackbar, formatBytes
+    loggedIn, isAdmin, registerPageTitle, showSnackbar, formatBytes
 } from '../../common/helper'
 import {
-    makeRequest, RouterMetadata, RoutersResponse, SessionMetadata, SessionsResponse, RoutingPolicy,
-    AgentReleaseInfo, NodeUpdateStatus, CheckAgentUpdatesResponse
+    makeRequest, RouterMetadata, RoutersResponse, SessionMetadata, RoutingPolicy,
+    AgentReleaseInfo, NodeUpdateStatus, CheckAgentUpdatesResponse, TestRouterResponse
 } from '../../common/packetHandler'
 import RouterLocationAvatar from '../../components/RouterLocationAvatar.vue'
-import IxLinkTypesSelector from '../../components/IxLinkTypesSelector.vue'
+import NodeFormDialog from '../../components/NodeFormDialog.vue'
 import { extractIxId, getLinkTypeShortLabel, isIxLinkType, IX_ID_REGEX, IX_LINK_TYPE_PREFIX } from '../../common/linkType'
 
 const t = useI18n().t
@@ -355,79 +355,37 @@ const doDelete = async () => {
 }
 
 // ============================================================
-// Edit
+// Edit & Connectivity Test
 // ============================================================
 const editModalVisible = ref(false)
-const editModalLoading = ref(false)
-
-const editForm = ref({
-    name: '', description: '', location: '',
-    public: true, openPeering: true, autoPeering: true,
-    sessionCapacity: 30, callbackUrl: '', agentSecret: '',
-    rotateSecret: false,
-    ipv4: '', ipv6: '', ipv6LinkLocal: '',
-    linkTypes: [] as string[],
-    extensions: [] as string[],
-    allowedPolicies: [] as RoutingPolicy[],
-})
-
 const openEdit = () => {
     if (!node.value) return
-    const f = editForm.value
-    f.name = node.value.name
-    f.description = node.value.description || ''
-    f.location = node.value.location || ''
-    f.public = node.value.public || false
-    f.openPeering = node.value.openPeering
-    f.autoPeering = node.value.autoPeering
-    f.sessionCapacity = node.value.sessionCapacity
-    f.callbackUrl = node.value.callbackUrl || ''
-    f.agentSecret = ''
-    f.rotateSecret = false
-    f.ipv4 = node.value.ipv4 || ''
-    f.ipv6 = node.value.ipv6 || ''
-    f.ipv6LinkLocal = node.value.ipv6LinkLocal || ''
-    f.linkTypes = [...node.value.linkTypes]
-    f.extensions = [...node.value.extensions]
-    f.allowedPolicies = [...node.value.allowedPolicies]
     editModalVisible.value = true
 }
 
-const saveEdit = async () => {
-    if (!node.value) return
-    const f = editForm.value
-    if (nullOrEmpty(f.name) || nullOrEmpty(f.sessionCapacity) ||
-        isNaN(Number(f.sessionCapacity)) || Number(f.sessionCapacity) < 0 ||
-        nullOrEmpty(f.callbackUrl) ||
-        !f.linkTypes.length || !f.allowedPolicies.length) {
-        showSnackbar(t('pages.peering.inputValid'), 'error')
-        return
-    }
-    if (f.rotateSecret && nullOrEmpty(f.agentSecret)) {
-        showSnackbar(t('pages.peering.inputValid'), 'error')
-        return
-    }
+const testingConnection = ref(false)
+const connectionTestResult: Ref<TestRouterResponse | null> = ref(null)
+
+const runConnectionTest = async () => {
+    if (!node.value || testingConnection.value) return
+    testingConnection.value = true
     try {
-        editModalLoading.value = true
-        const data: any = {
-            action: 'setRouter', type: 'update',
-            router: node.value.uuid,
-            name: f.name, description: f.description || null, location: f.location || null,
-            public: !!f.public, openPeering: !!f.openPeering, autoPeering: !!f.autoPeering,
-            sessionCapacity: Number(f.sessionCapacity), callbackUrl: f.callbackUrl,
-            ipv4: f.ipv4 || null, ipv6: f.ipv6 || null, ipv6LinkLocal: f.ipv6LinkLocal || null,
-            linkTypes: f.linkTypes, extensions: f.extensions, allowedPolicies: f.allowedPolicies,
+        const resp = await makeRequest(
+            t,
+            '/admin',
+            { action: 'testRouter', router: node.value.uuid },
+            true
+        )
+        if (resp.success && resp.response) {
+            connectionTestResult.value = resp.response as TestRouterResponse
+            if (connectionTestResult.value.heartbeatOnline) {
+                await fetchNode()
+            }
+        } else {
+            showSnackbar(t('pages.manage.nodes.wizard.testRequestFailed'), 'error')
         }
-        if (f.rotateSecret && !nullOrEmpty(f.agentSecret)) data.agentSecret = f.agentSecret
-        const resp = await makeRequest(t, '/admin', data)
-        if (resp.success) {
-            editModalVisible.value = false
-            await fetchNode()
-        }
-    } catch (error) {
-        console.error(error)
     } finally {
-        editModalLoading.value = false
+        testingConnection.value = false
     }
 }
 </script>
@@ -637,6 +595,17 @@ const saveEdit = async () => {
                         <span class="text-subtitle-1 font-weight-semibold">{{ t('pages.manage.nodes.agentStatusLabel') }}</span>
                         <v-spacer />
                         <v-btn
+                            size="small"
+                            variant="tonal"
+                            color="primary"
+                            rounded="pill"
+                            prepend-icon="mdi-connection"
+                            :loading="testingConnection"
+                            @click="runConnectionTest"
+                        >
+                            {{ t('pages.manage.nodes.wizard.testConnection') }}
+                        </v-btn>
+                        <v-btn
                             v-if="updateEnabled"
                             size="small"
                             variant="tonal"
@@ -661,6 +630,37 @@ const saveEdit = async () => {
                         </v-btn>
                     </v-card-title>
                     <v-card-text class="pa-5 pt-2">
+                        <div
+                            v-if="connectionTestResult"
+                            class="conn-test-banner d-flex align-center justify-space-between flex-wrap ga-2 px-4 py-3 rounded-xl mb-4"
+                            :class="connectionTestResult.authenticated ? 'conn-test-banner--ok' : 'conn-test-banner--err'"
+                        >
+                            <div class="d-flex align-center flex-wrap ga-2">
+                                <v-icon size="18" :color="connectionTestResult.authenticated ? 'success' : 'error'">
+                                    {{ connectionTestResult.authenticated ? 'mdi-check-circle-outline' : 'mdi-alert-circle-outline' }}
+                                </v-icon>
+                                <span class="text-body-2 font-weight-medium">
+                                    {{
+                                        connectionTestResult.authenticated
+                                            ? `${t('pages.manage.nodes.wizard.authOk')} · ${connectionTestResult.latencyMs}ms`
+                                            : (connectionTestResult.error || t('pages.manage.nodes.wizard.unreachable'))
+                                    }}
+                                </span>
+                                <v-chip
+                                    v-if="connectionTestResult.httpStatus"
+                                    size="x-small"
+                                    variant="tonal"
+                                    rounded="lg"
+                                    class="font-mono"
+                                >
+                                    HTTP {{ connectionTestResult.httpStatus }}
+                                </v-chip>
+                            </div>
+                            <v-btn icon size="x-small" variant="text" @click="connectionTestResult = null">
+                                <v-icon size="16">mdi-close</v-icon>
+                            </v-btn>
+                        </div>
+
                         <template v-if="metric">
                             <v-row>
                                 <v-col cols="12" sm="6" md="3">
@@ -936,78 +936,12 @@ const saveEdit = async () => {
             </v-card>
         </v-dialog>
 
-        <!-- Edit Dialog -->
-        <v-dialog v-model="editModalVisible" max-width="800" scrollable>
-            <v-card rounded="xl" color="surface-container-low">
-                <v-card-title class="text-h6 pa-6 pb-2">{{ t('pages.manage.posts.edit') }}</v-card-title>
-                <v-progress-linear v-if="editModalLoading" indeterminate color="primary" />
-                <v-card-text class="pa-6 pt-2">
-                    <v-form>
-                        <v-text-field variant="outlined" rounded="lg" density="comfortable" v-model="editForm.name" :label="t('pages.manage.nodes.name')" />
-                        <v-textarea variant="outlined" rounded="lg" density="comfortable" :rows="2" v-model="editForm.description" :label="t('pages.manage.nodes.description')" />
-                        <v-text-field variant="outlined" rounded="lg" density="comfortable" v-model="editForm.location" :label="t('pages.manage.nodes.location')" />
-                        <v-switch v-model="editForm.public" :label="t('pages.manage.nodes.publicLabel')" color="primary" hide-details />
-                        <v-switch v-model="editForm.openPeering" :label="t('pages.manage.nodes.openPeeringLabel')" color="primary" hide-details />
-                        <v-switch v-model="editForm.autoPeering" :label="t('pages.manage.nodes.autoPeeringLabel')" color="primary" hide-details />
-                        <v-text-field variant="outlined" rounded="lg" density="comfortable" v-model="editForm.sessionCapacity" type="number" :label="t('pages.manage.nodes.sessionCapacityLabel')" />
-                        <v-text-field variant="outlined" rounded="lg" density="comfortable" v-model="editForm.callbackUrl" :label="t('pages.manage.nodes.callbackUrlLabel')" />
-                        <!-- Agent Secret -->
-                        <div class="mb-1 mt-2">
-                            <div class="d-flex align-center ga-2 mb-1">
-                                <span class="text-body-2 font-weight-medium">{{ t('pages.manage.nodes.agentSecret') }}</span>
-                                <v-chip size="x-small" color="success" variant="tonal">
-                                    {{ t('pages.manage.nodes.secretSet') }}
-                                </v-chip>
-                            </div>
-                            <v-switch v-model="editForm.rotateSecret"
-                                @update:model-value="(val: any) => { if (!val) editForm.agentSecret = '' }"
-                                :label="t('pages.manage.nodes.rotateSecret')"
-                                color="warning" density="compact" hide-details class="mb-2" />
-                            <v-text-field v-if="editForm.rotateSecret"
-                                variant="outlined" rounded="lg" density="comfortable"
-                                v-model="editForm.agentSecret"
-                                :label="t('pages.manage.nodes.agentSecret')"
-                                :placeholder="t('pages.manage.nodes.resetSecretHint')"
-                            />
-                        </div>
-                        <v-text-field variant="outlined" rounded="lg" density="comfortable" v-model="editForm.ipv4" :label="t('pages.metrics.interfaceIPv4')" />
-                        <v-text-field variant="outlined" rounded="lg" density="comfortable" v-model="editForm.ipv6" :label="t('pages.metrics.interfaceIPv6')" />
-                        <v-text-field variant="outlined" rounded="lg" density="comfortable" v-model="editForm.ipv6LinkLocal" :label="t('pages.metrics.interfaceIPv6LinkLocal')" />
-                        <div class="mb-2 font-weight-medium">{{ t('pages.manage.nodes.linkTypesLabel') }}</div>
-                        <div class="d-flex flex-wrap ga-2">
-                            <v-checkbox v-model="editForm.linkTypes" value="wireguard" :label="t('pages.peering[\'wireguard\']')" density="compact" hide-details />
-                            <v-checkbox v-model="editForm.linkTypes" value="openvpn" :label="t('pages.peering[\'openvpn\']')" density="compact" hide-details />
-                            <v-checkbox v-model="editForm.linkTypes" value="ipsec" :label="t('pages.peering[\'ipsec\']')" density="compact" hide-details />
-                            <v-checkbox v-model="editForm.linkTypes" value="gre" :label="t('pages.peering[\'gre\']')" density="compact" hide-details />
-                            <v-checkbox v-model="editForm.linkTypes" value="ip6gre" :label="t('pages.peering[\'ip6gre\']')" density="compact" hide-details />
-                            <v-checkbox v-model="editForm.linkTypes" value="direct" :label="t('pages.peering[\'direct\']')" density="compact" hide-details />
-                        </div>
-                        <ix-link-types-selector
-                            v-model="editForm.linkTypes"
-                            :reported-ix="node?.metric?.ixInterfaces"
-                        />
-                        <div class="mb-2 mt-4 font-weight-medium">{{ t('pages.peering.bgpExtensions') }}</div>
-                        <div class="d-flex flex-wrap ga-2">
-                            <v-checkbox v-model="editForm.extensions" value="mp-bgp" :label="t('pages.peering[\'mp-bgp\']')" density="compact" hide-details />
-                            <v-checkbox v-model="editForm.extensions" value="extended-nexthop" :label="t('pages.peering[\'extended-nexthop\']')" density="compact" hide-details />
-                        </div>
-                        <div class="mb-2 mt-4 font-weight-medium">{{ t('pages.manage.nodes.allowedPoliciesLabel') }}</div>
-                        <div class="d-flex flex-wrap ga-2">
-                            <v-checkbox v-model="editForm.allowedPolicies" :value="RoutingPolicy.FULL" :label="t('pages.peering.routingPolicyTypes.FULL')" density="compact" hide-details />
-                            <v-checkbox v-model="editForm.allowedPolicies" :value="RoutingPolicy.TRANSIT" :label="t('pages.peering.routingPolicyTypes.TRANSIT')" density="compact" hide-details />
-                            <v-checkbox v-model="editForm.allowedPolicies" :value="RoutingPolicy.PEER" :label="t('pages.peering.routingPolicyTypes.PEER')" density="compact" hide-details />
-                            <v-checkbox v-model="editForm.allowedPolicies" :value="RoutingPolicy.DOWNSTREAM" :label="t('pages.peering.routingPolicyTypes.DOWNSTREAM')" density="compact" hide-details />
-                            <v-checkbox v-model="editForm.allowedPolicies" :value="RoutingPolicy.UPSTREAM" :label="t('pages.peering.routingPolicyTypes.UPSTREAM')" density="compact" hide-details />
-                        </div>
-                    </v-form>
-                </v-card-text>
-                <v-card-actions class="px-6 pb-5">
-                    <v-spacer />
-                    <v-btn @click="editModalVisible = false" rounded="pill" variant="text">{{ t('pages.manage.posts.close') }}</v-btn>
-                    <v-btn color="primary" @click="saveEdit()" :loading="editModalLoading" rounded="pill" variant="flat" class="px-6">{{ t('pages.manage.config.save') }}</v-btn>
-                </v-card-actions>
-            </v-card>
-        </v-dialog>
+        <!-- Edit Dialog (shared NodeFormDialog) -->
+        <node-form-dialog
+            v-model="editModalVisible"
+            :router="node"
+            @saved="fetchNode"
+        />
     </div>
 </template>
 
@@ -1025,6 +959,14 @@ const saveEdit = async () => {
 }
 .danger-zone-card {
     border: 1px solid rgba(var(--v-theme-error), 0.35);
+}
+.conn-test-banner--ok {
+    background-color: rgba(var(--v-theme-success), 0.1);
+    border: 1px solid rgba(var(--v-theme-success), 0.3);
+}
+.conn-test-banner--err {
+    background-color: rgba(var(--v-theme-error), 0.08);
+    border: 1px solid rgba(var(--v-theme-error), 0.3);
 }
 .ix-summary-tile {
     background-color: rgb(var(--v-theme-surface-container-high));
