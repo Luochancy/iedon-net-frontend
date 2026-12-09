@@ -23,6 +23,7 @@ const pageRoutes: RouteRecordRaw[] = [
   {
     name: "signin",
     path: "/signin",
+    meta: { restoreAuth: true },
     component: () => import('./pages/signin/signin.vue')
   },
   {

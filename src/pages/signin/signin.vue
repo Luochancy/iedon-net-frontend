@@ -15,14 +15,12 @@ See the LICENSE file in the project root for details.
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { showSnackbar, themeName, registerPageTitle } from '../../common/helper'
+import { showSnackbar, registerPageTitle } from '../../common/helper'
 import { makeRequest, AuthQueryResponse, AuthRequestResponse, AuthChallengeResponse, AvailableAuthMethod } from '../../common/packetHandler'
-import { authenticated, authMode, authProviders, finishBrowserLogin, initializeAuth, legacyCallbackUrl, nativeAuth, oidcBindingKey, setLoggedInSession } from '../../common/auth'
+import { authMode, authProviders, finishBrowserLogin, legacyCallbackUrl, nativeAuth, oidcBindingKey, setLoggedInSession } from '../../common/auth'
 import type { AuthProvider, OidcStart } from '../../common/auth'
 import config from '../../config'
 import OtpInput from '../../components/OtpInput.vue'
-import kioubitAuthIcon from '../../assets/openAuth/kioubit/auth.svg'
-import kioubitAuthIconDark from '../../assets/openAuth/kioubit/auth-dark.svg'
 import { useRouter } from 'vue-router'
 
 const t = useI18n().t
@@ -34,10 +32,10 @@ const currentStep = ref<Step>('query')
 const loading = ref(false)
 const snackbarError = ref(false)
 
-// Kioubit icon
-const kioubitIcon = computed(() => themeName.value === 'dark' ? kioubitAuthIcon : kioubitAuthIconDark)
-const showLegacyKioubit = computed(() => authMode.value === 'legacy' && config.openAuthOptions.enableKioubit)
-const showLegacyOidc = computed(() => authMode.value === 'legacy' && config.openAuthOptions.enableOidc && Boolean(config.oidc.clientId))
+// Keep the options resolved by the navigation guard for this visit.
+const providers = authProviders.value
+const showLegacyKioubit = authMode.value === 'legacy' && config.openAuthOptions.enableKioubit
+const showLegacyOidc = authMode.value === 'legacy' && config.openAuthOptions.enableOidc && Boolean(config.oidc.clientId)
 const busyProvider = ref('')
 const failedIcons = ref(new Set<string>())
 
@@ -357,13 +355,8 @@ async function startConfiguredOidc(provider: AuthProvider) {
   }
 }
 
-onMounted(async () => {
+onMounted(() => {
   registerPageTitle(t('pages.signIn.signIn'))
-  await initializeAuth(t)
-  if (authenticated.value) {
-    router.replace('/manage')
-    return
-  }
   window.scrollTo(0, 0)
 })
 </script>
@@ -427,16 +420,16 @@ onMounted(async () => {
                 </v-card>
 
                 <!-- Divider -->
-                <v-divider v-if="authProviders.length || showLegacyKioubit || showLegacyOidc" class="my-6">
+                <v-divider v-if="providers.length || showLegacyKioubit || showLegacyOidc" class="my-6">
                   <span class="px-3 text-caption text-medium-emphasis">{{ t('pages.signIn.youCanAlso') }}</span>
                 </v-divider>
 
                 <!-- External auth -->
                 <div class="d-flex flex-column align-center ga-2" style="max-width: 95%; margin: 0 auto;">
-                  <v-btn v-for="provider in authProviders" :key="provider.id" color="secondary" variant="tonal"
+                  <v-btn v-for="provider in providers" :key="provider.id" color="secondary" variant="tonal"
                     rounded="xl" size="large" block class="text-none"
                     :loading="busyProvider === provider.id" :disabled="Boolean(busyProvider)" @click="startConfiguredOidc(provider)">
-                    <img v-if="provider.id === 'kioubit'" :src="kioubitIcon" alt="" width="20" height="20" class="mr-2">
+                    <span v-if="provider.id === 'kioubit'" class="signin-kioubit-icon mr-2" aria-hidden="true"></span>
                     <svg v-else-if="provider.id === 'lyraid'" viewBox="0 0 100 100" width="20" height="20" fill="none" aria-hidden="true" class="mr-2 flex-shrink-0">
                       <g stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M 42.93 68.38 L 14.64 40.10 A 18 18 0 0 1 40.10 14.64 L 42.93 17.47" />
@@ -454,9 +447,7 @@ onMounted(async () => {
                     action="https://dn42.g-load.eu/auth/" style="width: 100%;">
                     <input type="hidden" name="return" :value="legacyCallbackUrl('kioubit')">
                     <v-btn type="submit" color="secondary" variant="tonal" rounded="xl" size="large" class="text-none" style="width: 100%;">
-                      <v-avatar size="20" class="mr-2">
-                        <v-img :src="kioubitIcon" width="20" height="20" />
-                      </v-avatar>
+                      <span class="signin-kioubit-icon mr-2" aria-hidden="true"></span>
                       {{ t('pages.signIn.authWithKioubit') }}
                     </v-btn>
                   </form>
@@ -742,6 +733,15 @@ onMounted(async () => {
 </template>
 
 <style>
+.signin-kioubit-icon {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  background-color: currentColor;
+  mask: url('../../assets/openAuth/kioubit/auth.svg') center / contain no-repeat;
+}
+
 .signin-hero-badge {
   width: 60px;
   height: 60px;

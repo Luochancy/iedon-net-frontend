@@ -82,6 +82,7 @@ function applyBrowserSession(session: BrowserSession) {
 let discovering: Promise<AuthMode | null> | undefined
 let initialSessionLoaded = false
 let initializing: Promise<void> | undefined
+let refreshingSession: { revision: number; request: Promise<boolean> } | undefined
 
 export function discoverAuth(t: Translate): Promise<AuthMode | null> {
   if (authMode.value) return Promise.resolve(authMode.value)
@@ -100,15 +101,21 @@ export function discoverAuth(t: Translate): Promise<AuthMode | null> {
   return discovering
 }
 
-export async function refreshBrowserSession(t: Translate) {
+export function refreshBrowserSession(t: Translate): Promise<boolean> {
   const revision = authRevision.value
-  const result = await makeRequest(t, '/auth/session', undefined, true, AbortSignal.timeout(8000))
-  if (revision === authRevision.value && result.success && result.response) {
+  if (refreshingSession?.revision === revision) return refreshingSession.request
+
+  const request = (async () => {
+    const result = await makeRequest(t, '/auth/session', undefined, true, AbortSignal.timeout(8000))
+    if (revision !== authRevision.value || !result.success || !result.response) return false
     applyBrowserSession(result.response as BrowserSession)
     initialSessionLoaded = true
     return true
-  }
-  return false
+  })().finally(() => {
+    if (refreshingSession?.revision === revision) refreshingSession = undefined
+  })
+  refreshingSession = { revision, request }
+  return request
 }
 
 export function initializeAuth(t: Translate) {
