@@ -105,6 +105,7 @@ export default {
       sessions: 'sessions',
       back: 'Back',
       rawData: 'Raw Data',
+      maskedData: 'JSON with masked ASN',
       view: 'View',
       traceSent: 'Sent',
       traceReceived: 'Received',

@@ -105,6 +105,7 @@ export default {
       sessions: '个会话',
       back: '返回',
       rawData: '原始数据',
+      maskedData: '已遮盖 ASN 的 JSON',
       view: '查看',
       traceSent: '发送',
       traceReceived: '接收',

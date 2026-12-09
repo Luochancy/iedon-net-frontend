@@ -125,10 +125,27 @@ const getStateColor = (state: string): string => {
   return 'default'
 }
 
+const displayDetail = computed(() => {
+  const data = detail.value
+  const bgp = data?.bgp
+  const asn = String(bgp?.neighbor_as ?? '')
+  if (!data || !bgp || (data.name || protocolName).trim().toLowerCase() !== 'cowix_rs' || !/^\d*8964$/.test(asn)) return data
+
+  const masked = asn.slice(0, -4) + '****'
+  const asnReference = new RegExp('(?<!\\d)' + asn + '(?!\\d)', 'g')
+  return {
+    ...data,
+    since: data.since?.replace(asnReference, masked),
+    info: data.info?.replace(asnReference, masked),
+    bgp: { ...bgp, neighbor_as: masked, last_error: bgp.last_error?.replace(asnReference, masked) },
+  }
+})
+const detailJson = computed(() => JSON.stringify(displayDetail.value, null, 2))
+
 // Format BGP-level info
 const bgpFields = computed<RichField[]>(() => {
-  if (!detail.value) return []
-  const d = detail.value
+  const d = displayDetail.value
+  if (!d) return []
   const bgp = d.bgp
   const fields: RichField[] = []
 
@@ -394,20 +411,20 @@ onMounted(async () => {
         <v-card rounded="xl" elevation="0" color="surface-container-low" class="detail-card">
           <v-card-title class="d-flex align-center ga-2 pa-5 pb-3">
             <v-icon color="primary">mdi-code-json</v-icon>
-            <span class="text-body-1 font-weight-semibold">{{ t('pages.lg.rawData') }}</span>
+            <span class="text-body-1 font-weight-semibold">{{ t(displayDetail === detail ? 'pages.lg.rawData' : 'pages.lg.maskedData') }}</span>
             <v-spacer />
             <v-btn
               size="x-small"
               variant="tonal"
               rounded="pill"
               prepend-icon="mdi-content-copy"
-              @click="copyValue(JSON.stringify(detail, null, 2))"
+              @click="copyValue(detailJson)"
             >
               {{ t('pages.lg.copyJson') }}
             </v-btn>
           </v-card-title>
           <v-card-text class="pa-5 pt-2">
-            <pre class="detail-pre">{{ JSON.stringify(detail, null, 2) }}</pre>
+            <pre class="detail-pre">{{ detailJson }}</pre>
           </v-card-text>
         </v-card>
       </div>

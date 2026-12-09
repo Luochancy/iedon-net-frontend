@@ -28,10 +28,10 @@ const props = withDefaults(defineProps<{
 })
 
 const locationCode = computed(() => (props.router?.location || '').trim().toUpperCase())
-const hasFlag = computed(() =>
-    Boolean(locationCode.value) && iso31661Alpha2ToNumeric[locationCode.value] !== undefined
-)
-const flagSrc = computed(() => `${config.root}flags/${locationCode.value.toLowerCase()}.svg`)
+const useGlobe = computed(() => locationCode.value === 'TW')
+const flagSrc = computed(() => !useGlobe.value && iso31661Alpha2ToNumeric[locationCode.value] !== undefined
+    ? `${config.root}flags/${locationCode.value.toLowerCase()}.svg`
+    : '')
 const fallbackCode = computed(() => {
     const code = locationCode.value
     return code.length > 3 ? code.substring(0, 3) : code
@@ -53,12 +53,18 @@ const showDot = computed(() =>
             offset-y="1"
         >
             <div class="flag-frame" :class="`flag-frame--${props.size}`">
-                <img v-if="hasFlag" :src="flagSrc" :alt="locationCode" class="country-flag" loading="lazy" />
+                <span v-if="useGlobe" class="location-globe" role="img" :aria-label="locationCode">
+                    <v-icon icon="mdi-earth" aria-hidden="true" />
+                </span>
+                <img v-else-if="flagSrc" :src="flagSrc" :alt="locationCode" class="country-flag" loading="lazy" />
                 <div v-else class="text-badge font-mono">{{ fallbackCode || '—' }}</div>
             </div>
         </v-badge>
         <div v-else class="flag-frame" :class="`flag-frame--${props.size}`">
-            <img v-if="hasFlag" :src="flagSrc" :alt="locationCode" class="country-flag" loading="lazy" />
+            <span v-if="useGlobe" class="location-globe" role="img" :aria-label="locationCode">
+                <v-icon icon="mdi-earth" aria-hidden="true" />
+            </span>
+            <img v-else-if="flagSrc" :src="flagSrc" :alt="locationCode" class="country-flag" loading="lazy" />
             <div v-else class="text-badge font-mono">{{ fallbackCode || '—' }}</div>
         </div>
     </div>
@@ -135,4 +141,17 @@ const showDot = computed(() =>
 .flag-frame--large .text-badge {
     font-size: 14px;
 }
+
+.location-globe {
+    width: 100%;
+    height: 100%;
+    display: grid;
+    place-items: center;
+    background-color: rgb(var(--v-theme-primary-container));
+    color: rgb(var(--v-theme-on-primary-container));
+    font-size: 21px;
+}
+
+.flag-frame--small .location-globe { font-size: 17px; }
+.flag-frame--large .location-globe { font-size: 25px; }
 </style>

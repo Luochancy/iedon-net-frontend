@@ -105,6 +105,7 @@ export default {
       sessions: 'セッション',
       back: '戻る',
       rawData: '生データ',
+      maskedData: 'ASN を伏せた JSON',
       view: '表示',
       traceSent: '送信',
       traceReceived: '受信',
