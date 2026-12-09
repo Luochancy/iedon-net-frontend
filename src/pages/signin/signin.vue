@@ -437,6 +437,14 @@ onMounted(async () => {
                     rounded="xl" size="large" block class="text-none"
                     :loading="busyProvider === provider.id" :disabled="Boolean(busyProvider)" @click="startConfiguredOidc(provider)">
                     <img v-if="provider.id === 'kioubit'" :src="kioubitIcon" alt="" width="20" height="20" class="mr-2">
+                    <svg v-else-if="provider.id === 'lyraid'" viewBox="0 0 100 100" width="20" height="20" fill="none" aria-hidden="true" class="mr-2 flex-shrink-0">
+                      <g stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M 42.93 68.38 L 14.64 40.10 A 18 18 0 0 1 40.10 14.64 L 42.93 17.47" />
+                        <path d="M 31.62 42.93 L 59.90 14.64 A 18 18 0 0 1 85.36 40.10 L 82.53 42.93" />
+                        <path d="M 57.07 31.62 L 85.36 59.90 A 18 18 0 0 1 59.90 85.36 L 57.07 82.53" />
+                        <path d="M 68.38 57.07 L 40.10 85.36 A 18 18 0 0 1 14.64 59.90 L 17.47 57.07" />
+                      </g>
+                    </svg>
                     <img v-else-if="provider.iconUrl && !failedIcons.has(provider.id)" :src="provider.iconUrl" alt=""
                       width="20" height="20" class="mr-2" @error="failedIcons.add(provider.id)">
                     <v-icon v-else start>mdi-key-variant</v-icon>
