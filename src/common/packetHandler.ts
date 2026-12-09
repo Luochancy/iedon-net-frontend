@@ -13,7 +13,9 @@ See the LICENSE file in the project root for details.
 *******************************************************************
 */
 import config from '../config';
-import { currentAsn, loggedIn, showSnackbar } from './helper';
+import { showSnackbar } from './helper';
+import { authMode, authRevision, browserSession, clearLegacySession, getLegacyToken, refreshBrowserSession } from './auth';
+import type { AuthProviders, BrowserSession, OidcComplete, OidcStart } from './auth';
 
 // Constants
 const ERROR_MESSAGE_DURATION = 8;
@@ -55,6 +57,10 @@ type ResponseData =
   | AuthQueryResponse
   | AuthRequestResponse
   | AuthChallengeResponse
+  | AuthProviders
+  | BrowserSession
+  | OidcStart
+  | OidcComplete
   | AuthOtpReserveResponse
   | PostMetadaResponse
   | RoutersResponse
@@ -235,7 +241,8 @@ export const makeRequest = async (
   t: (i18n: string) => string,
   path: string,
   data?: any,
-  suppressErrorMessage = false // Default value for suppressErrorMessage
+  suppressErrorMessage = false,
+  signal?: AbortSignal,
 ): Promise<GeneralResponse> => {
 
   // Prepare request options
@@ -246,11 +253,24 @@ export const makeRequest = async (
       'X-PeerAPI-Version': config.package,
     },
     body: data ? JSON.stringify(data) : undefined, // Only include body if data is provided
+    signal,
   };
 
-  // Add Authorization header if necessary
-  if (!isPublicRequest(path)) {
-    const token = localStorage.getItem('token');
+  const mode = authMode.value;
+  const revision = authRevision.value;
+  const protectedRequest = !isPublicRequest(path);
+  if (path !== '/auth/providers' && (mode === 'browser' || path.startsWith('/auth/'))) {
+    options.credentials = 'include';
+    const session = browserSession.value;
+    if (session) {
+      options.headers = {
+        ...options.headers,
+        'X-PeerHub-Context': session.authContextVersion,
+        ...(data ? { 'X-PeerHub-CSRF': session.csrfToken } : {}),
+      };
+    }
+  } else if (mode === 'legacy' && protectedRequest) {
+    const token = getLegacyToken();
     if (token) {
       options.headers = { ...options.headers, Authorization: `Bearer ${token}` };
     }
@@ -270,13 +290,22 @@ export const makeRequest = async (
       } catch {
         // Ignore non-JSON error responses
       }
-      handleHttpError(resp.status, t, suppressErrorMessage, path, serverMessage);
+      if (protectedRequest && authRevision.value === revision) {
+        if (mode === 'browser' && (resp.status === 401 || resp.status === 409)) await refreshBrowserSession(t);
+        else if (mode === 'legacy' && resp.status === 401) clearLegacySession();
+      }
+      handleHttpError(resp.status, t, suppressErrorMessage, serverMessage);
       return { success: false, status: resp.status, response: serverMessage || undefined };
     }
 
     const respData: ResponsePacket = await resp.json();
+    if (protectedRequest && authRevision.value !== revision) return { success: false, status: 409 };
 
     if (respData.code !== ResponseCode.OK) {
+      if (protectedRequest && respData.code === ResponseCode.UNAUTHORIZED) {
+        if (mode === 'browser') await refreshBrowserSession(t);
+        else if (mode === 'legacy') clearLegacySession();
+      }
       handleApiError(respData.code, t, suppressErrorMessage);
       return { success: false, status: resp.status, response: respData.data };
     }
@@ -299,18 +328,15 @@ export const makeRequest = async (
 const isPublicRequest = (path: string) =>
   path === '/auth' ||
   path.startsWith('/auth/') ||
-  path.startsWith('/list');
+  path.startsWith('/list') ||
+  path.split('?')[0] === '/lg/protocols';
 
 const handleHttpError = (
   statusCode: number,
   t: (i18n: string) => string,
   suppressErrorMessage?: boolean,
-  path = '',
   serverMessage = ''
 ) => {
-  // Handle specific actions for unauthorized access (401)
-  if (statusCode === 401 && !isPublicRequest(path)) clearLocalStorageAndLogout();
-
   if (suppressErrorMessage) return;
 
   const errorMessages: Record<number, string> = {
@@ -330,7 +356,6 @@ const handleHttpError = (
 };
 
 const handleApiError = (code: ResponseCode, t: (i18n: string) => string, suppressErrorMessage?: boolean) => {
-  if (code === ResponseCode.UNAUTHORIZED) clearLocalStorageAndLogout();
   if (suppressErrorMessage) return;
 
   const errorMessages: Record<ResponseCode, string> = {
@@ -348,12 +373,6 @@ const handleApiError = (code: ResponseCode, t: (i18n: string) => string, suppres
   if (messageContent) {
     showSnackbar(messageContent, 'error', ERROR_MESSAGE_DURATION * 1000);
   }
-};
-
-const clearLocalStorageAndLogout = () => {
-  ['token', 'person', 'asn', 'email'].forEach(item => localStorage.removeItem(item));
-  currentAsn.value = '';
-  loggedIn.value = false;
 };
 
 export enum AvailableAuthMethod {
@@ -380,7 +399,7 @@ export type AuthRequestResponse = {
 
 export type AuthChallengeResponse = {
   authResult: boolean;
-  token: string;
+  token?: string;
 };
 
 export type AuthOtpReserveResponse = {
@@ -388,6 +407,7 @@ export type AuthOtpReserveResponse = {
 };
 
 export type AuthOpenResponse = AuthChallengeResponse & {
+  token: string;
   asn: number;
   person?: string;
   email?: string;

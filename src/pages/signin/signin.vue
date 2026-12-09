@@ -15,8 +15,10 @@ See the LICENSE file in the project root for details.
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { showSnackbar, setLoggedInSession, themeName, registerPageTitle } from '../../common/helper'
+import { showSnackbar, themeName, registerPageTitle } from '../../common/helper'
 import { makeRequest, AuthQueryResponse, AuthRequestResponse, AuthChallengeResponse, AvailableAuthMethod } from '../../common/packetHandler'
+import { authenticated, authMode, authProviders, finishBrowserLogin, initializeAuth, legacyCallbackUrl, nativeAuth, oidcBindingKey, setLoggedInSession } from '../../common/auth'
+import type { AuthProvider, OidcStart } from '../../common/auth'
 import config from '../../config'
 import OtpInput from '../../components/OtpInput.vue'
 import kioubitAuthIcon from '../../assets/openAuth/kioubit/auth.svg'
@@ -34,6 +36,10 @@ const snackbarError = ref(false)
 
 // Kioubit icon
 const kioubitIcon = computed(() => themeName.value === 'dark' ? kioubitAuthIcon : kioubitAuthIconDark)
+const showLegacyKioubit = computed(() => authMode.value === 'legacy' && config.openAuthOptions.enableKioubit)
+const showLegacyOidc = computed(() => authMode.value === 'legacy' && config.openAuthOptions.enableOidc && Boolean(config.oidc.clientId))
+const busyProvider = ref('')
+const failedIcons = ref(new Set<string>())
 
 // ── Step 1: ASN Query ──
 const asn = ref(localStorage.getItem('lastAsn') || '424242')
@@ -52,8 +58,7 @@ const submitAsn = async () => {
   if (!val) return
   loading.value = true
   try {
-    const resp = await makeRequest(t, '/auth', {
-      action: 'query',
+    const resp = await nativeAuth(t, 'query', {
       asn: val
     })
     if (resp.success && resp.response) {
@@ -92,8 +97,7 @@ const filteredMethods = computed(() =>
 const goMethod = async (methodIdx: number) => {
   methodsLoading.value = true
   try {
-    const resp = await makeRequest(t, '/auth', {
-      action: 'request',
+    const resp = await nativeAuth(t, 'request', {
       authMethod: methodIdx,
       authState
     })
@@ -202,6 +206,13 @@ const copySshCommand = async () => {
 }
 
 
+async function finishNativeLogin(data: AuthChallengeResponse, email?: string) {
+  if (authMode.value === 'browser') return finishBrowserLogin(t)
+  if (!data.token) return false
+  setLoggedInSession(data.token, asn.value, authQueryResp.value?.person || '', email)
+  return true
+}
+
 const doVerify = async () => {
   if (!challengeText.value.trim()) return
   // For PGP, publicKey is required
@@ -214,19 +225,15 @@ const doVerify = async () => {
     const challengeData = isPgp.value
       ? { publicKey: publicKey.value.trim(), signedMessage: challengeText.value.trim() }
       : challengeText.value.trim()
-    const resp = await makeRequest(t, '/auth', {
-      action: 'challenge',
+    const resp = await nativeAuth(t, 'challenge', {
       authState: challengeAuthState,
       data: challengeData
     })
     if (resp.success && resp.response) {
       const data = resp.response as AuthChallengeResponse
-      if (!data || !data.authResult) {
+      if (!data.authResult || !await finishNativeLogin(data)) {
         showSnackbar(t('pages.signIn.signInFailed'), 'error', 8000)
         return
-      }
-      if (data.token) {
-        setLoggedInSession(data.token, asn.value, authQueryResp.value?.person || '')
       }
       currentStep.value = 'done'
     }
@@ -242,20 +249,16 @@ const doVerifyEmail = async () => {
   if (challengeText.value.trim().length < 8) return
   verifyLoading.value = true
   try {
-    const resp = await makeRequest(t, '/auth', {
-      action: 'challenge',
+    const resp = await nativeAuth(t, 'challenge', {
       authState: challengeAuthState,
       data: challengeText.value.trim()
     })
     if (resp.success && resp.response) {
       const data = resp.response as AuthChallengeResponse
-      if (!data || !data.authResult) {
+      if (!data.authResult || !await finishNativeLogin(data, emailAddr.value || undefined)) {
         showSnackbar(t('pages.signIn.signInFailed'), 'error', 8000)
         challengeText.value = '' // clear the boxes so the user can re-enter
         return
-      }
-      if (data.token) {
-        setLoggedInSession(data.token, asn.value, authQueryResp.value?.person || '', emailAddr.value || undefined)
       }
       currentStep.value = 'done'
     }
@@ -270,19 +273,15 @@ const doVerifySSH = async () => {
   if (!challengeText.value.trim()) return
   verifyLoading.value = true
   try {
-    const resp = await makeRequest(t, '/auth', {
-      action: 'challenge',
+    const resp = await nativeAuth(t, 'challenge', {
       authState: challengeAuthState,
       data: challengeText.value.replace(/\r\n/g, '\n')
     })
     if (resp.success && resp.response) {
       const data = resp.response as AuthChallengeResponse
-      if (!data || !data.authResult) {
+      if (!data.authResult || !await finishNativeLogin(data)) {
         showSnackbar(t('pages.signIn.sshVerifyFailed'), 'error', 8000)
         return
-      }
-      if (data.token) {
-        setLoggedInSession(data.token, asn.value, authQueryResp.value?.person || '')
       }
       currentStep.value = 'done'
     }
@@ -327,7 +326,7 @@ const startOidcLogin = async () => {
     const params = new URLSearchParams({
       response_type: 'code',
       client_id: config.oidc.clientId,
-      redirect_uri: config.openAuthCallback.oidc,
+      redirect_uri: legacyCallbackUrl('oidc'),
       scope: config.oidc.scope,
       state,
       code_challenge: codeChallenge,
@@ -341,10 +340,27 @@ const startOidcLogin = async () => {
   }
 }
 
+async function startConfiguredOidc(provider: AuthProvider) {
+  if (busyProvider.value) return
+  busyProvider.value = provider.id
+  try {
+    const result = await makeRequest(t, `/auth/oidc/${encodeURIComponent(provider.id)}/start`, {}, true)
+    const data = result.response as OidcStart | undefined
+    if (!result.success || !data?.authorizationUrl || !data.binding) throw new Error('OIDC start failed')
+    const authorizationUrl = new URL(data.authorizationUrl)
+    if (authorizationUrl.protocol !== 'https:') throw new Error('Invalid OIDC authorization URL')
+    sessionStorage.setItem(oidcBindingKey(provider.id), data.binding)
+    window.location.assign(authorizationUrl.href)
+  } catch {
+    busyProvider.value = ''
+    showSnackbar(t('pages.signIn.errorOccurred'), 'error', 5000)
+  }
+}
+
 onMounted(async () => {
   registerPageTitle(t('pages.signIn.signIn'))
-  const hasToken = !!localStorage.getItem('token')
-  if (hasToken) {
+  await initializeAuth(t)
+  if (authenticated.value) {
     router.replace('/manage')
     return
   }
@@ -411,15 +427,25 @@ onMounted(async () => {
                 </v-card>
 
                 <!-- Divider -->
-                <v-divider v-if="config.openAuthOptions.enableKioubit || config.openAuthOptions.enableOidc" class="my-6">
+                <v-divider v-if="authProviders.length || showLegacyKioubit || showLegacyOidc" class="my-6">
                   <span class="px-3 text-caption text-medium-emphasis">{{ t('pages.signIn.youCanAlso') }}</span>
                 </v-divider>
 
                 <!-- External auth -->
                 <div class="d-flex flex-column align-center ga-2" style="max-width: 95%; margin: 0 auto;">
-                  <form v-if="config.openAuthOptions.enableKioubit" class="d-flex justify-center"
+                  <div v-for="provider in authProviders" :key="provider.id" class="w-100">
+                    <v-btn color="secondary" variant="tonal" rounded="xl" size="large" block class="text-none"
+                      :loading="busyProvider === provider.id" :disabled="Boolean(busyProvider)" @click="startConfiguredOidc(provider)">
+                      <img v-if="provider.iconUrl && !failedIcons.has(provider.id)" :src="provider.iconUrl" alt=""
+                        width="20" height="20" class="mr-2" @error="failedIcons.add(provider.id)">
+                      <v-icon v-else start>mdi-key-variant</v-icon>
+                      {{ t('pages.signIn.signInWithProvider', { name: provider.name }) }}
+                    </v-btn>
+                    <p v-if="provider.description" class="text-caption text-medium-emphasis text-center mt-1">{{ provider.description }}</p>
+                  </div>
+                  <form v-if="showLegacyKioubit" class="d-flex justify-center"
                     action="https://dn42.g-load.eu/auth/" style="width: 100%;">
-                    <input type="hidden" name="return" :value="`${config.openAuthCallback.kioubit}`">
+                    <input type="hidden" name="return" :value="legacyCallbackUrl('kioubit')">
                     <v-btn type="submit" color="secondary" variant="tonal" rounded="xl" size="large" class="text-none" style="width: 100%;">
                       <v-avatar size="20" class="mr-2">
                         <v-img :src="kioubitIcon" width="20" height="20" />
@@ -427,7 +453,7 @@ onMounted(async () => {
                       {{ t('pages.signIn.authWithKioubit') }}
                     </v-btn>
                   </form>
-                  <v-btn v-if="config.openAuthOptions.enableOidc" color="secondary" variant="tonal" rounded="xl" size="large" class="text-none" style="width: 100%;" @click="startOidcLogin">
+                  <v-btn v-if="showLegacyOidc" color="secondary" variant="tonal" rounded="xl" size="large" class="text-none" style="width: 100%;" @click="startOidcLogin">
                     <v-img src="https://auth.iedon.net/static/img/logo.svg" width="20" height="20" class="mr-2" />
                     {{ t('pages.signIn.authWithOidc') }}
                   </v-btn>

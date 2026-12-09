@@ -13,10 +13,11 @@ See the LICENSE file in the project root for details.
 *******************************************************************
 -->
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { currentAsn, isAdmin, loggedIn, showSnackbar } from '../../common/helper'
+import { currentAsn, isAdmin, showSnackbar } from '../../common/helper'
+import { authenticated, browserSession, selectSessionAsn, sessionAvatar, sessionEmail, sessionPerson, signingOut, signOut } from '../../common/auth'
 import { makeRequest, WhoisResponse } from '../../common/packetHandler'
 import config from "../../config"
 
@@ -26,20 +27,27 @@ import md5 from 'md5'
 const { t } = useI18n()
 const router = useRouter()
 
-const asn = ref('')
-const person = ref('')
-const gravatarUrl = ref('')
+const asn = currentAsn
+const person = sessionPerson
 const whoisData = ref<WhoisResponse | null>(null)
 const whoisLoading = ref(false)
 const signOutDialogOpen = ref(false)
+const brokenAvatar = ref('')
+const selectingAsn = ref(false)
+const selectedAsn = ref<number | null>(null)
+const authorizedAsns = computed(() => browserSession.value?.authorizedAsns ?? [])
+const asnOptions = computed(() => authorizedAsns.value.map(value => ({ title: `AS${value}`, value })))
 
 const getGravatar = (_email: string) => `${config.gravatarUrlPrefix}${md5(_email.trim().toLocaleLowerCase())}`
+const avatarUrl = computed(() => sessionAvatar.value || (sessionEmail.value ? getGravatar(sessionEmail.value) : ''))
 
 const fetchWhois = async () => {
+    const requestedAsn = asn.value
+    if (!requestedAsn) return
     try {
         whoisLoading.value = true
         const resp = await makeRequest(t, '/whois')
-        if (resp.success && resp.response) {
+        if (requestedAsn === asn.value && resp.success && resp.response) {
             whoisData.value = resp.response as WhoisResponse
         }
     } catch (error) {
@@ -59,15 +67,19 @@ const copyValue = async (val: string) => {
     }
 }
 
-const doSignOut = () => {
-    localStorage.removeItem('token')
-    localStorage.removeItem('asn')
-    localStorage.removeItem('person')
-    localStorage.removeItem('email')
-    currentAsn.value = ''
-    loggedIn.value = false
-    signOutDialogOpen.value = false
-    window.location.href = '/'
+const doSignOut = async () => {
+    if (await signOut(t)) window.location.assign('/')
+}
+
+async function activateAsn() {
+    const target = selectedAsn.value
+    if (!target || selectingAsn.value) return
+    selectingAsn.value = true
+    try {
+        if (await selectSessionAsn(t, target)) await router.replace({ name: 'manage' })
+    } finally {
+        selectingAsn.value = false
+    }
 }
 
 const toList = (val: string | string[] | undefined): string[] => {
@@ -75,17 +87,18 @@ const toList = (val: string | string[] | undefined): string[] => {
     return Array.isArray(val) ? val : [val]
 }
 
-onMounted(async () => {
-    if (!loggedIn.value) {
+watch(asn, () => {
+    whoisData.value = null
+    selectedAsn.value = browserSession.value?.activeAsn ?? null
+    void fetchWhois()
+}, { immediate: true })
+
+onMounted(() => {
+    if (!authenticated.value) {
         showSnackbar(t('pages.nodes.pleaseSignIn'), 'info')
         router.replace({ path: '/signin' })
         return
     }
-    asn.value = localStorage.getItem('asn') || ''
-    person.value = localStorage.getItem('person') || ''
-    const rawEmail = localStorage.getItem('email') || ''
-    if (rawEmail.length !== 0) gravatarUrl.value = getGravatar(rawEmail)
-    await fetchWhois()
 })
 </script>
 
@@ -95,8 +108,8 @@ onMounted(async () => {
         <v-card rounded="xl" elevation="0" color="surface-container-low" class="account-card pa-6 mb-6">
             <div class="d-flex align-center justify-space-between flex-wrap ga-4">
                 <div class="d-flex align-center ga-4 min-width-0">
-                    <v-avatar size="60" rounded="xl" v-if="gravatarUrl.length !== 0">
-                        <v-img :src="gravatarUrl" />
+                    <v-avatar size="60" rounded="xl" v-if="avatarUrl && avatarUrl !== brokenAvatar">
+                        <v-img :src="avatarUrl" @error="brokenAvatar = avatarUrl" />
                     </v-avatar>
                     <v-avatar size="60" rounded="xl" color="primary-container" v-else-if="person.substring(0, 1) || asn.slice(-4)">
                         <span class="text-h5 font-weight-bold" style="color: rgb(var(--v-theme-on-primary-container))">
@@ -109,7 +122,7 @@ onMounted(async () => {
                     <div class="min-width-0">
                         <div class="d-flex align-center flex-wrap ga-2">
                             <h2 class="text-h6 font-weight-bold text-truncate" style="color: rgb(var(--v-theme-on-surface))">
-                                {{ person || `AS${asn}` }}
+                                {{ person || (asn ? `AS${asn}` : t('pages.manage.myAccount')) }}
                             </h2>
                             <v-chip
                                 v-if="isAdmin"
@@ -122,7 +135,7 @@ onMounted(async () => {
                                 Admin
                             </v-chip>
                         </div>
-                        <div class="d-flex align-center ga-2 mt-1">
+                        <div v-if="asn" class="d-flex align-center ga-2 mt-1">
                             <v-chip
                                 size="small"
                                 variant="tonal"
@@ -143,6 +156,7 @@ onMounted(async () => {
 
                 <div class="d-flex align-center ga-2">
                     <v-btn
+                        v-if="asn"
                         variant="tonal"
                         rounded="pill"
                         size="small"
@@ -166,8 +180,18 @@ onMounted(async () => {
             </div>
         </v-card>
 
+        <v-card v-if="asnOptions.length > 1 || (!asn && asnOptions.length)" rounded="xl" elevation="0" color="surface-container-low" class="account-card pa-6 mb-6">
+            <div class="d-flex flex-wrap align-center ga-3">
+                <v-select v-model="selectedAsn" :items="asnOptions" :label="t('pages.signIn.selectAsn')"
+                    variant="outlined" density="compact" hide-details :disabled="selectingAsn" />
+                <v-btn color="primary" rounded="pill" :disabled="!selectedAsn || String(selectedAsn) === asn"
+                    :loading="selectingAsn" @click="activateAsn">{{ t('pages.signIn.continue') }}</v-btn>
+            </div>
+        </v-card>
+        <v-alert v-else-if="!asn" type="info" variant="tonal" rounded="xl">{{ t('pages.signIn.noNetworkAccess') }}</v-alert>
+
         <!-- DN42 WHOIS Info -->
-        <v-card rounded="xl" elevation="0" color="surface-container-low" class="account-card pa-6">
+        <v-card v-if="asn" rounded="xl" elevation="0" color="surface-container-low" class="account-card pa-6">
             <div class="d-flex align-center justify-space-between ga-2 mb-5">
                 <div class="d-flex align-center ga-3">
                     <div class="section-icon section-icon--primary">
@@ -279,7 +303,7 @@ onMounted(async () => {
                 <v-card-actions class="px-5 pb-4">
                     <v-spacer />
                     <v-btn variant="text" rounded="pill" @click="signOutDialogOpen = false">{{ t('common.cancel') }}</v-btn>
-                    <v-btn color="error" variant="flat" rounded="pill" class="px-5" @click="doSignOut">{{ t('common.ok') }}</v-btn>
+                    <v-btn color="error" variant="flat" rounded="pill" class="px-5" :loading="signingOut" @click="doSignOut">{{ t('common.ok') }}</v-btn>
                 </v-card-actions>
             </v-card>
         </v-dialog>

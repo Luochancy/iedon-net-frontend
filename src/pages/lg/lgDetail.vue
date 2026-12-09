@@ -12,7 +12,7 @@ See LICENSE in the project root.
 import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { registerPageTitle, showSnackbar } from '../../common/helper'
+import { loggedIn, registerPageTitle, showSnackbar } from '../../common/helper'
 import { makeRequest, RouterMetadata } from '../../common/packetHandler'
 import RouterLocationAvatar from '../../components/RouterLocationAvatar.vue'
 
@@ -198,8 +198,7 @@ const goBack = () => {
 }
 
 onMounted(async () => {
-  const token = localStorage.getItem('token')
-  if (!token) {
+  if (!loggedIn.value) {
     showSnackbar(t('pages.lg.authRequiredWarning'), 'warning')
     router.replace({ path: '/signin' })
     return

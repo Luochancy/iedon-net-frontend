@@ -12,7 +12,8 @@ See the LICENSE file in the project root for details.
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { currentAsn, isAdmin, manageSelectedTab } from '../common/helper'
+import { currentAsn, isAdmin, loggedIn, manageSelectedTab } from '../common/helper'
+import { sessionPerson } from '../common/auth'
 
 export type ManageSectionKey = 'sessions' | 'nodes' | 'config' | 'account'
 
@@ -25,8 +26,8 @@ const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
 
-const personName = computed(() => localStorage.getItem('person') || '')
-const asnDisplay = computed(() => currentAsn.value || localStorage.getItem('asn') || '')
+const personName = sessionPerson
+const asnDisplay = currentAsn
 
 interface NavTabItem {
     key: ManageSectionKey
@@ -39,7 +40,7 @@ interface NavTabItem {
 
 const navTabs = computed<NavTabItem[]>(() => {
     if (!isAdmin.value) {
-        return [
+        const tabs: NavTabItem[] = [
             {
                 key: 'sessions',
                 legacyKey: 'mySessions',
@@ -57,6 +58,7 @@ const navTabs = computed<NavTabItem[]>(() => {
                 to: { path: '/manage', query: { tab: 'account' } },
             },
         ]
+        return tabs.filter(tab => loggedIn.value || tab.key === 'account')
     }
     return [
         {

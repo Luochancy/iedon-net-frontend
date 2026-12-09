@@ -26,7 +26,7 @@ export default {
   root: '/',
   version: pkg.version,
   package: `${pkg.name}/${pkg.version}`,
-  apiPrefix: 'https://api-dn42.luocynet.com',
+  apiPrefix: (import.meta.env.VITE_API_PREFIX || 'https://api-dn42.luocynet.com').replace(/\/$/, ''),
   pingIntervalMs: 180000,
   configFallback: {
     netAsn: networkInfo.asn,
@@ -39,12 +39,6 @@ export default {
   openAuthOptions: {
     enableKioubit: true,
     enableOidc: true,
-  },
-  openAuthCallback: {
-    // Compatibility:
-    // will handle token to our type -> kioubit: 'https://dn42.luocynet.com/openAuth?type=kioubit',
-    kioubit: 'https://dn42.luocynet.com/openAuth?token=kioubit.dn42',
-    oidc: 'https://dn42.luocynet.com/openAuth?type=oidc',
   },
   oidc: {
     clientId: import.meta.env.VITE_OIDC_CLIENT_ID || '',

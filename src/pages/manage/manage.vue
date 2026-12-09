@@ -17,6 +17,7 @@ import { computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { isAdmin, loggedIn, manageSelectedTab, registerPageTitle, showSnackbar } from '../../common/helper'
+import { authenticated } from '../../common/auth'
 import ManageShell, { type ManageSectionKey } from '../../components/ManageShell.vue'
 import MySessions from './mySessions.vue'
 import MyAccount from './myAccount.vue'
@@ -29,7 +30,7 @@ const route = useRoute()
 
 const activeSection = computed<ManageSectionKey>(() => {
     const raw = typeof route.query.tab === 'string' ? route.query.tab : ''
-    if (raw === 'account') return 'account'
+    if (raw === 'account' || (authenticated.value && !loggedIn.value)) return 'account'
     if (raw === 'config' && isAdmin.value) return 'config'
     return 'sessions'
 })
@@ -62,7 +63,7 @@ watch(
 )
 
 onMounted(() => {
-    if (!loggedIn.value) {
+    if (!authenticated.value) {
         showSnackbar(t('pages.nodes.pleaseSignIn'), 'info')
         router.replace({ path: '/signin' })
     }

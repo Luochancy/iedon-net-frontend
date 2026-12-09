@@ -21,6 +21,7 @@ import LayoutHeader from './components/LayoutHeader.vue'
 import LayoutContent from './components/LayoutContent.vue'
 import LayoutFooter from './components/LayoutFooter.vue'
 import { useHeartBeat, applyTheme, themeName, isValidTheme, THEME_STORAGE_KEY, snackbar } from './common/helper'
+import { syncAuthAcrossTabs } from './common/auth'
 import type { ThemeName } from './common/helper'
 import { resolveAcceptLanguage } from 'resolve-accept-language'
 import { siteInfo, openGraph } from './branding'
@@ -113,6 +114,7 @@ const updateMetaTags = () => {
 }
 
 let stopHeartBeat: (() => void) | null = null
+let stopAuthSync: (() => void) | null = null
 
 onMounted(async () => {
     let resolvedTheme: ThemeName = 'light'
@@ -136,10 +138,12 @@ onMounted(async () => {
     updateMetaTags()
     
     stopHeartBeat = useHeartBeat(t)
+    stopAuthSync = syncAuthAcrossTabs(t)
 })
 
 onUnmounted(() => {
     if (stopHeartBeat) stopHeartBeat()
+    if (stopAuthSync) stopAuthSync()
 })
 </script>
 

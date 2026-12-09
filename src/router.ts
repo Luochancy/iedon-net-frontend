@@ -27,7 +27,7 @@ const pageRoutes: RouteRecordRaw[] = [
   },
   {
     name: "openAuth",
-    path: "/openAuth",
+    path: "/openAuth/:provider([a-z0-9-]+)?",
     component: () => import('./pages/openAuth/openAuth.vue')
   },
   {
@@ -42,6 +42,7 @@ const pageRoutes: RouteRecordRaw[] = [
   },  {
     name: "peering",
     path: "/nodes/:uuid",
+    meta: { networkAccess: true },
     component: () => import('./pages/nodes/peering.vue')
   },
   {
@@ -52,25 +53,30 @@ const pageRoutes: RouteRecordRaw[] = [
   {
     name: "editSession",
     path: "/nodes/:uuid/edit/:sessionId",
+    meta: { networkAccess: true },
     component: () => import('./pages/nodes/peering.vue')
   },{
     name: "manage",
     path: "/manage",
+    meta: { restoreAuth: true },
     component: () => import('./pages/manage/manage.vue')
   },
   {
     name: "sessionMetrics",
     path: "/manage/metrics/:routerId/:sessionId",
+    meta: { networkAccess: true },
     component: () => import('./pages/manage/sessionMetrics.vue')
   },
   {
     name: "adminNodes",
     path: "/admin/nodes",
+    meta: { networkAccess: true },
     component: () => import('./pages/admin/nodes.vue')
   },
   {
     name: "adminNodeDetail",
     path: "/admin/nodes/:uuid",
+    meta: { networkAccess: true },
     component: () => import('./pages/admin/nodeDetail.vue')
   },
   {
@@ -81,6 +87,7 @@ const pageRoutes: RouteRecordRaw[] = [
   {
     name: "lgDetail",
     path: "/lg/:routerUuid/:protocolName",
+    meta: { networkAccess: true },
     component: () => import('./pages/lg/lgDetail.vue')
   },
   {

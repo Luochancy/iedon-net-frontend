@@ -18,7 +18,8 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useTheme } from 'vuetify'
 import { setLocale, SupportedLocales, getLocaleName, getLocaleCodeAlias, SupportedLocale } from '../i18n/i18n'
-import { currentAsn, loggedIn, themeName, showSnackbar, siteConfig, applyTheme, isAdmin, manageSelectedTab } from '../common/helper'
+import { loggedIn, themeName, showSnackbar, siteConfig, applyTheme, isAdmin, manageSelectedTab } from '../common/helper'
+import { authenticated, sessionAvatar, sessionEmail, sessionPerson, signingOut, signOut } from '../common/auth'
 import config from "../config"
 import { logos, logoAlt } from '../branding'
 
@@ -46,15 +47,8 @@ const openBlog = () => {
     window.location.href = 'https://www.luochancy.com'
 }
 
-const signOut = () => {
-    localStorage.removeItem('token')
-    localStorage.removeItem('asn')
-    localStorage.removeItem('person')
-    localStorage.removeItem('email')
-    currentAsn.value = ''
-    loggedIn.value = false
-    window.location.href = '/'
-    window.scrollTo(0, 0)
+const endSession = async () => {
+    if (await signOut(t)) window.location.assign('/')
 }
 
 const setHeaderFocus = () => {
@@ -71,33 +65,18 @@ const setHeaderFocus = () => {
 
 const stopWatchPagePath = watch(() => router.currentRoute.value.path, () => setHeaderFocus())
 
-const asn = ref('')
-const person = ref('')
-const gravatarUrl = ref('')
+const person = sessionPerson
 const getGravatar = (_email: string) => `${config.gravatarUrlPrefix}${md5(_email.trim().toLocaleLowerCase())}`
+const avatarUrl = computed(() => sessionAvatar.value || (sessionEmail.value ? getGravatar(sessionEmail.value) : ''))
+const brokenAvatar = ref('')
 
-const stopWatchLoggedIn = watch(() => loggedIn.value, (newValue: boolean, oldValue: boolean) => {
-    if (newValue) {
-        asn.value = localStorage.getItem('asn') || ''
-        person.value = localStorage.getItem('person') || ''
-        const rawEmail = localStorage.getItem('email') || ''
-        gravatarUrl.value = rawEmail.length !== 0 ? getGravatar(rawEmail) : ''
-    }
-    if (oldValue && !newValue) {
+const stopWatchLoggedIn = watch(authenticated, (newValue, oldValue) => {
+    if (oldValue && !newValue && !signingOut.value) {
         if (location.pathname.startsWith('/signin') || location.pathname.startsWith('/openAuth')) return
         showSnackbar(t('pages.nodes.pleaseSignIn'), 'info')
         router.replace({ path: '/signin' })
     }
-})
-
-asn.value = localStorage.getItem('asn') || ''
-person.value = localStorage.getItem('person') || ''
-const initEmail = localStorage.getItem('email') || ''
-gravatarUrl.value = initEmail.length !== 0 ? getGravatar(initEmail) : ''
-if (asn.value && localStorage.getItem('token')) {
-    currentAsn.value = asn.value
-    loggedIn.value = true
-}
+}, { flush: 'sync' })
 
 const logoSrc = computed(() => themeName.value === 'dark' ? logos.dark : logos.light)
 const siteName = computed(() => siteConfig.value.netName || 'iEdon')
@@ -138,7 +117,7 @@ const redirectToManagePage = () => {
 }
 
 const login = () => {
-    if (!loggedIn.value) {
+    if (!authenticated.value) {
         openSigninPage()
         return
     }
@@ -347,7 +326,7 @@ const getNavLabel = (key: string) => {
 
                 <!-- Sign In / Profile -->
                 <v-btn
-                    v-if="!loggedIn"
+                    v-if="!authenticated"
                     variant="tonal"
                     color="primary"
                     @click="login"
@@ -362,8 +341,8 @@ const getNavLabel = (key: string) => {
                 </v-btn>
                 <template v-else>
                     <v-btn variant="text" @click="redirectToManagePage" icon size="small" rounded="pill" class="ml-1">
-                        <v-avatar v-if="gravatarUrl.length !== 0" size="28">
-                            <v-img :src="gravatarUrl" />
+                        <v-avatar v-if="avatarUrl && avatarUrl !== brokenAvatar" size="28">
+                            <v-img :src="avatarUrl" @error="brokenAvatar = avatarUrl" />
                         </v-avatar>
                         <v-avatar v-else-if="person.substring(0, 1)" size="28" color="primary-container">
                             <span class="text-caption font-weight-bold" style="color: rgb(var(--v-theme-on-primary-container))">{{ person.substring(0, 1) }}</span>
@@ -385,7 +364,7 @@ const getNavLabel = (key: string) => {
                                 <v-card-actions>
                                     <v-spacer />
                                     <v-btn variant="text" @click="isActive.value = false" rounded="pill">{{ t('common.cancel') }}</v-btn>
-                                    <v-btn color="error" variant="tonal" @click="signOut(); isActive.value = false" rounded="pill">{{ t('common.ok') }}</v-btn>
+                                    <v-btn color="error" variant="tonal" :loading="signingOut" @click="endSession" rounded="pill">{{ t('common.ok') }}</v-btn>
                                 </v-card-actions>
                             </v-card>
                         </template>

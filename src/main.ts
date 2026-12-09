@@ -18,6 +18,7 @@ import vuetify from './plugins/vuetify'
 
 import router from './router'
 import App from './App.vue'
+import { authenticated, initializeAuth, loggedIn } from './common/auth'
 
 import translation from './i18n/export'
 
@@ -29,4 +30,11 @@ const i18n = createI18n({
 })
 
 const app = createApp(App)
+router.beforeEach(async (to) => {
+    if (!to.meta.restoreAuth && !to.meta.networkAccess) return
+    await initializeAuth(i18n.global.t)
+    if (authenticated.value && !loggedIn.value && (to.meta.networkAccess || to.query.tab !== 'account')) {
+        return { name: 'manage', query: { tab: 'account' } }
+    }
+})
 app.use(vuetify).use(i18n).use(router).mount('#app')

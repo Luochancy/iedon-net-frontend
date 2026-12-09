@@ -17,6 +17,9 @@ import config from '../config'
 import { makeRequest, PostResponse, ProbeHealthStatus, ProbeSignal, SiteConfigDataResponse, TokenRefreshResponse } from './packetHandler'
 import dayjs from 'dayjs'
 import { siteInfo } from '../branding'
+import { authMode, browserSession, currentAsn, discoverAuth, getLegacyToken, loggedIn, refreshBrowserSession, updateLegacyToken } from './auth'
+
+export { currentAsn, loggedIn, setLoggedInSession } from './auth'
 
 // Global snackbar state (Vuetify MD3)
 export const snackbar = ref({ show: false, text: '', color: 'info' as string, timeout: 5000 })
@@ -29,24 +32,6 @@ export const splitMessageToVNodes = (message: string) => message.split('\n').map
 export const openNotification = (_placement: string, type: 'error' | 'info' | 'success' | 'warning', title: string, message: string | VNode, duration?: number) => {
   const text = typeof message === 'string' ? `${title}: ${message}` : `${title}`
   showSnackbar(text, type, (duration || 5) * 1000)
-}
-
-export const loggedIn = ref(Boolean(typeof window !== 'undefined' && localStorage.getItem('token') && localStorage.getItem('asn')))
-export const currentAsn = ref(typeof window !== 'undefined' ? (localStorage.getItem('asn') || '') : '')
-
-export const setLoggedInSession = (token: string, asn: string | number, person?: string, email?: string) => {
-  const normalizedAsn = String(asn).replace(/^AS/i, '').trim()
-  localStorage.setItem('token', token)
-  localStorage.setItem('asn', normalizedAsn)
-  localStorage.setItem('lastAsn', normalizedAsn)
-  localStorage.setItem('person', person || '')
-  if (email) {
-    localStorage.setItem('email', email)
-  } else {
-    localStorage.removeItem('email')
-  }
-  currentAsn.value = normalizedAsn
-  loggedIn.value = true
 }
 
 export const siteConfig: Ref<SiteConfigDataResponse> = ref({
@@ -109,16 +94,16 @@ export const useHeartBeat = (t: (i18n: string) => string) => {
     }
 
     try {
-      const token = localStorage.getItem('token')
-      const asn = localStorage.getItem('asn')
-      if (asn && token) {
-        currentAsn.value = asn
-        loggedIn.value = true
+      const mode = await discoverAuth(t)
+      const token = getLegacyToken()
+      if (mode === 'browser') {
+        serverReachable = await refreshBrowserSession(t) || serverReachable
+      } else if (mode === 'legacy' && token) {
         const resp = await makeRequest(t, '/token', undefined, true)
         if (resp.success && resp.response) {
           const data = resp.response as TokenRefreshResponse
-          if (data && data.token) {
-            localStorage.setItem('token', data.token)
+          if (data && data.token && token === getLegacyToken()) {
+            updateLegacyToken(data.token)
             serverReachable = true
           }
         }
@@ -241,7 +226,8 @@ export const getProbeStatusWeight = (key: ProbeStatusKey) => PROBE_PRIORITY[key]
 export const sessionMgmtSearchText = ref('')
 
 export const isAdmin = computed(() => {
-  const netAsn = (siteConfig.value.netAsn || '').replace(/^AS/i, '').trim()
+  if (authMode.value === 'browser') return browserSession.value?.capabilities.admin === true
+  const netAsn = String(siteConfig.value.netAsn || '').replace(/^AS/i, '').trim()
   const userAsn = (currentAsn.value || '').replace(/^AS/i, '').trim()
   return loggedIn.value && !!netAsn && !!userAsn && netAsn === userAsn
 })
