@@ -26,8 +26,11 @@ const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
 
-const personName = sessionPerson
 const asnDisplay = currentAsn
+const personName = computed(() => {
+    const name = sessionPerson.value.trim()
+    return asnDisplay.value && name.replace(/^AS/i, '').trim() === asnDisplay.value ? '' : name
+})
 
 interface NavTabItem {
     key: ManageSectionKey

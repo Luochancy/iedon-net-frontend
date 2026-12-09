@@ -14,7 +14,7 @@ type ActiveSession = {
   csrfToken: string
 }
 export type BrowserSession = ActiveSession | { authenticated: false }
-export type AuthProvider = { id: string; name: string; description?: string; iconUrl?: string }
+export type AuthProvider = { id: string; name: string; iconUrl?: string }
 export type AuthProviders = { providers: AuthProvider[] }
 export type OidcStart = { authorizationUrl: string; binding: string }
 export type OidcComplete = { status: 'signed_in' | 'cancelled' }

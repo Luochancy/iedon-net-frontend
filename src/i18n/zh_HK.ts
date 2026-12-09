@@ -172,6 +172,7 @@ export default {
       step2Introduction: '我們為您的 AS 找到以下認證方式。\n點選下方方式查看詳情，選擇一種繼續。',
       errorOccurred: '很抱歉，發生錯誤。\n請再試一次或聯絡我們。',
       pleaseWait: '請稍候',
+      completingSignIn: '正在驗證登入',
       step3Introduction: '請輸入挑戰文字。\n如使用電子郵件認證，請查收您的信箱（包含垃圾郵件）。如未收到郵件可嘗試其他登入方式。\n如使用 PGP 金鑰，請貼上完整公鑰，明文簽名挑戰訊息後貼上簽名輸出及公鑰（指紋需相符）。',
       challengeHint: '郵件或 PGP 簽名',
       challengeText: '挑戰文字',

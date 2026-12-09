@@ -28,7 +28,7 @@ const route = useRoute()
 onMounted(async () => {
     window.scrollTo(0, 0)
     await router.isReady()
-    registerPageTitle('DN42 Open Auth')
+    registerPageTitle(t('pages.signIn.completingSignIn'))
 
     const provider = route.params.provider
     if (typeof provider === 'string' && provider) return configuredOidc(provider)
@@ -133,21 +133,17 @@ const kioubit = async (params: string, signature: string) => {
 </script>
 
 <template>
-    <v-container class="pa-6" style="max-width: 800px;">
-        <v-row justify="center">
-            <v-col cols="12">
-                <h1 class="text-h4 font-weight-bold text-center mb-2">{{ t('pages.signIn.signIn') }}</h1>
-
-                <v-card rounded="xl" max-width="480" class="mx-auto pa-8 text-center" min-height="300">
-                    <div class="d-flex flex-column align-center justify-center" style="height: 100%;">
-                        <v-progress-circular indeterminate color="primary" size="72" width="6" class="mb-4" />
-                        <div class="text-body-1 text-medium-emphasis">{{ t('pages.signIn.pleaseWait') }}</div>
-                    </div>
-                </v-card>
-            </v-col>
-        </v-row>
-    </v-container>
+    <section class="signin-page">
+        <v-container class="pa-6" max-width="488">
+            <v-card color="surface-container-low" rounded="xl" border class="pa-5" role="status">
+                <div class="d-flex align-center ga-3">
+                    <v-avatar color="primary-container" rounded="lg" size="44">
+                        <v-icon color="on-primary-container" size="24" aria-hidden="true">mdi-shield-check-outline</v-icon>
+                    </v-avatar>
+                    <h1 class="text-subtitle-1 font-weight-bold flex-grow-1">{{ t('pages.signIn.completingSignIn') }}</h1>
+                    <v-progress-circular indeterminate color="primary" size="24" width="3" aria-hidden="true" />
+                </div>
+            </v-card>
+        </v-container>
+    </section>
 </template>
-
-<style scoped>
-</style>

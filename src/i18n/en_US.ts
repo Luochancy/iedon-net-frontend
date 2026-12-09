@@ -176,6 +176,7 @@ export default {
       step2Introduction: 'We found the following authentication methods for your AS.\nTap a method below to view details.\nChoose one to proceed.',
       errorOccurred: 'Sorry, an error occurred.\nPlease try again or contact us if needed.',
       pleaseWait: 'Please wait',
+      completingSignIn: 'Completing sign-in',
       step3Introduction: 'Please enter the challenge text.\nIf you’re using email authentication, please check your inbox (including spam/junk). If you don’t receive the email, try another method.\nIf using a PGP key, paste your full public key, sign the challenge message in clear sign mode, and paste back the signed output and public key with matching fingerprint.',
       challengeHint: 'E-mail from, or PGP sign with',
       challengeText: 'Challenge text',

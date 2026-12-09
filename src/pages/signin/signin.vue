@@ -433,16 +433,15 @@ onMounted(async () => {
 
                 <!-- External auth -->
                 <div class="d-flex flex-column align-center ga-2" style="max-width: 95%; margin: 0 auto;">
-                  <div v-for="provider in authProviders" :key="provider.id" class="w-100">
-                    <v-btn color="secondary" variant="tonal" rounded="xl" size="large" block class="text-none"
-                      :loading="busyProvider === provider.id" :disabled="Boolean(busyProvider)" @click="startConfiguredOidc(provider)">
-                      <img v-if="provider.iconUrl && !failedIcons.has(provider.id)" :src="provider.iconUrl" alt=""
-                        width="20" height="20" class="mr-2" @error="failedIcons.add(provider.id)">
-                      <v-icon v-else start>mdi-key-variant</v-icon>
-                      {{ t('pages.signIn.signInWithProvider', { name: provider.name }) }}
-                    </v-btn>
-                    <p v-if="provider.description" class="text-caption text-medium-emphasis text-center mt-1">{{ provider.description }}</p>
-                  </div>
+                  <v-btn v-for="provider in authProviders" :key="provider.id" color="secondary" variant="tonal"
+                    rounded="xl" size="large" block class="text-none"
+                    :loading="busyProvider === provider.id" :disabled="Boolean(busyProvider)" @click="startConfiguredOidc(provider)">
+                    <img v-if="provider.id === 'kioubit'" :src="kioubitIcon" alt="" width="20" height="20" class="mr-2">
+                    <img v-else-if="provider.iconUrl && !failedIcons.has(provider.id)" :src="provider.iconUrl" alt=""
+                      width="20" height="20" class="mr-2" @error="failedIcons.add(provider.id)">
+                    <v-icon v-else start>mdi-key-variant</v-icon>
+                    {{ t('pages.signIn.signInWithProvider', { name: provider.name }) }}
+                  </v-btn>
                   <form v-if="showLegacyKioubit" class="d-flex justify-center"
                     action="https://dn42.g-load.eu/auth/" style="width: 100%;">
                     <input type="hidden" name="return" :value="legacyCallbackUrl('kioubit')">
