@@ -344,6 +344,7 @@ const handleHttpError = (
     403: serverMessage || t('packetHandler.errMsg400_BAD_REQUEST'),
     404: t('packetHandler.errMsg404'),
     405: t('packetHandler.errMsg405_METHOD_NOT_ALLOWED'),
+    409: serverMessage || t('packetHandler.errMsg400_BAD_REQUEST'),
     429: serverMessage || 'Rate limit exceeded. Please try again later.',
     500: t('packetHandler.errMsg500_SERVER_ERROR'),
     502: t('packetHandler.errMsg502_503'),
